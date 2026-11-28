@@ -494,8 +494,8 @@ private struct SubjectLabel: LabelStyle {
 }
 
 struct FocusPicker: View {
-    var start: (() -> Void)? = nil
-    var roundStart = false
+    private let start: (() -> Void)?
+    private let roundStart: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var showSubjectField = false
     @State private var showCustom = false
@@ -504,6 +504,11 @@ struct FocusPicker: View {
     @State private var showMinimumSubjectNotice = false
     private var prefs = AppPreferences()
     private let durations = [25, 45, 60]
+
+    init(start: (() -> Void)? = nil, roundStart: Bool = false) {
+        self.start = start
+        self.roundStart = roundStart
+    }
 
     var body: some View {
         Group {
