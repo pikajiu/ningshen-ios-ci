@@ -172,6 +172,34 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15.5, light: 120, faces: [missingYaw]), at: 15.5), .present)
     }
 
+    func testAppleVisionRecognizesARealImageAndAnEmptyFrame() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "astronaut", withExtension: "png"))
+        let fixture = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
+        let detection = CameraFaceDetection()
+        let faces = try detection.detect(using: VNImageRequestHandler(cgImage: fixture, orientation: .up))
+        XCTAssertEqual(faces.count, 1)
+        let face = try XCTUnwrap(faces.first)
+        XCTAssertGreaterThan(face.bounds.width, 0.13)
+        XCTAssertNotNil(face.yaw)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256))
+        let blank = try XCTUnwrap(renderer.image { context in
+            UIColor.gray.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        }.cgImage)
+        let empty = try detection.detect(using: VNImageRequestHandler(cgImage: blank, orientation: .up))
+        XCTAssertTrue(empty.isEmpty)
+
+        var assessor = CameraFrameAssessment()
+        for index in 0..<5 {
+            let sample = assessor.assess(at: Double(index), light: 128, contrast: 25, faces: faces)
+            if index == 4 { XCTAssertTrue(sample.calibrated) }
+        }
+        let uniform = assessor.assess(at: 5, light: 128, contrast: 0, faces: empty)
+        XCTAssertEqual(uniform.reading, .unverified)
+        XCTAssertEqual(uniform.reason, .lowContrast)
+    }
+
     func testSustainedTurnCannotLearnItselfIntoTheNeutralPose() {
         var assessor = CameraFrameAssessment()
         var monitor = PresenceMonitor()

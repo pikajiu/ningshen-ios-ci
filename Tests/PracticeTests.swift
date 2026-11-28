@@ -4,6 +4,15 @@ import XCTest
 @testable import NingShen
 
 final class PracticeTests: XCTestCase {
+    func testStudySoundsAreBundledAndDecodable() throws {
+        for name in ["chime", "rain", "pages", "wind"] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp3"))
+            let player = try AVAudioPlayer(contentsOf: url)
+            XCTAssertGreaterThan(player.duration, 0, name)
+        }
+    }
+
+    @MainActor
     func testMemoryCardRendersAtExportResolution() throws {
         let date = try XCTUnwrap(Calendar(identifier: .gregorian)
             .date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12)))
