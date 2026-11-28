@@ -140,7 +140,11 @@ final class NingShenFlowTests: XCTestCase {
         let reminder = app.switches["每天提醒我"]
         for _ in 0..<3 where !reminder.isHittable { app.swipeUp() }
         XCTAssertEqual(reminder.value as? String, "1")
+        let reminderTime = app.descendants(matching: .any)["onboardingReminderTime"].firstMatch
+        XCTAssertTrue(reminderTime.exists)
+        XCTAssertTrue(reminderTime.isEnabled)
         reminder.tap()
+        XCTAssertFalse(reminderTime.isEnabled)
         XCTAssertEqual(app.staticTexts["九条尾巴的时间表"].exists, UIDevice.current.userInterfaceIdiom == .pad)
         let finish = app.buttons["开始修行"]
         for _ in 0..<3 where !finish.isHittable { app.swipeUp() }

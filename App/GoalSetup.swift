@@ -162,6 +162,8 @@ struct GoalSetup: View {
                     DatePicker("提醒时间", selection: $reminder.time, displayedComponents: .hourAndMinute)
                         .environment(\.locale, Locale(identifier: "zh_CN"))
                         .frame(minHeight: 48)
+                        .disabled(!reminder.enabled)
+                        .accessibilityIdentifier("onboardingReminderTime")
                 }
             }
             .padding(.horizontal, 16)
