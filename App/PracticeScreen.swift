@@ -291,6 +291,7 @@ struct StudyPage<Content: View, HeaderAccessory: View>: View {
                             .font(.system(size: horizontalSize == .regular ? 17 : 23, weight: .medium))
                             .frame(width: 44, height: 44)
                             .background(horizontalSize == .regular ? Ink.soft : Color.clear, in: Circle())
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("返回")

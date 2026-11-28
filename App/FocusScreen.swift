@@ -860,7 +860,11 @@ struct FocusScreen: View {
 
     private func displayNotice(_ message: String) {
         notice = message
-        noticeUntil = ProcessInfo.processInfo.systemUptime + 3.5
+        var duration: TimeInterval = 3.5
+        #if DEBUG
+        if replay != nil { duration = 15 }
+        #endif
+        noticeUntil = ProcessInfo.processInfo.systemUptime + duration
     }
 
     private func updateQualityHint(at now: TimeInterval) {

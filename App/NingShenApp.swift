@@ -81,6 +81,7 @@ struct StudyHome: View {
         .tint(Ink.text)
         .foregroundStyle(Ink.text)
         .overlay(alignment: .topTrailing) { widgetLinkTestButton("widgetLinkFromApp") }
+        .allowsHitTesting(plan == nil)
         .accessibilityHidden(plan != nil)
         .sheet(isPresented: $showPicker, onDismiss: consumePendingWidgetFocus) {
             FocusPicker()

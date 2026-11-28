@@ -184,7 +184,9 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["学什么"].waitForExistence(timeout: 5))
         app.buttons[tablet ? "widgetLinkFromApp" : "widgetLinkFromPicker"].tap()
         XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["学什么"].exists)
+        let configuration = tablet ? app.buttons["startFocus"] : app.buttons["好了"]
+        let covered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: configuration)
+        XCTAssertEqual(XCTWaiter.wait(for: [covered], timeout: 5), .completed)
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
     }
 
@@ -494,6 +496,8 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["学什么"].waitForExistence(timeout: 5))
         app.buttons["+ 新科目"].tap()
         let input = app.textFields["输入新科目"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        for _ in 0..<2 where !input.isHittable { app.swipeUp() }
         input.tap()
         input.typeText("ReadingNotes")
         app.buttons["添加"].tap()
