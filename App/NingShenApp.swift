@@ -602,9 +602,14 @@ struct FocusPicker: View {
                 HStack {
                     TextField("输入新科目", text: $newSubject)
                         .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
                         .onChange(of: newSubject) { if $0.count > 12 { newSubject = String($0.prefix(12)) } }
                         .onSubmit(addSubject)
-                    Button("添加", action: addSubject).frame(minHeight: 44)
+                    Button(action: addSubject) {
+                        Text("添加").frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             Text("学多久").font(.headline)

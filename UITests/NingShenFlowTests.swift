@@ -305,7 +305,12 @@ final class NingShenFlowTests: XCTestCase {
         app.buttons["reportDay-1"].tap()
         XCTAssertEqual(app.staticTexts["reportSelectedDay"].label.suffix(2), "1日")
         if !nextMonth.isHittable { app.swipeDown() }
-        nextMonth.tap()
+        if nextMonth.isHittable {
+            nextMonth.tap()
+        } else {
+            XCTAssertTrue(app.frame.contains(nextMonth.frame))
+            nextMonth.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         XCTAssertEqual(monthTitle.label, currentMonthTitle)
         capture("05-report", app)
         if tablet {
@@ -499,8 +504,12 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         for _ in 0..<2 where !input.isHittable { app.swipeUp() }
         input.tap()
-        input.typeText("ReadingNotes")
-        app.buttons["添加"].tap()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            input.typeText("ReadingNotes\n")
+        } else {
+            input.typeText("ReadingNotes")
+            app.buttons["添加"].tap()
+        }
         let subject = app.buttons["subject-ReadingNotes"]
         XCTAssertTrue(subject.waitForExistence(timeout: 5))
         subject.press(forDuration: 1.2)

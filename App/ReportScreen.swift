@@ -326,6 +326,7 @@ struct ReportScreen: View {
                 Button { shiftMonth(-1) } label: {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)
                         .background(Ink.soft, in: Circle())
+                        .contentShape(Rectangle())
                 }.accessibilityLabel("上个月")
                 .buttonStyle(.plain)
                 .disabled(monthOffset <= -12).opacity(monthOffset <= -12 ? 0.35 : 1)
@@ -337,6 +338,7 @@ struct ReportScreen: View {
                 Button { shiftMonth(1) } label: {
                     Image(systemName: "chevron.right").frame(width: 44, height: 44)
                         .background(Ink.soft, in: Circle())
+                        .contentShape(Rectangle())
                 }.accessibilityLabel("下个月")
                 .buttonStyle(.plain)
                 .disabled(monthOffset == 0).opacity(monthOffset == 0 ? 0.35 : 1)
