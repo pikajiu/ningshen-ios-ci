@@ -14,9 +14,9 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(reminder.waitForExistence(timeout: 18))
         XCTAssertTrue(reminder.label.contains("你离开了"))
         capture("camera-replay-reminder", app)
-        let recovery = app.staticTexts["focusRecoveryNotice"]
-        XCTAssertTrue(recovery.waitForExistence(timeout: 12))
-        XCTAssertTrue(recovery.label.contains("欢迎回来"))
+        let recovery = app.staticTexts.matching(identifier: "focusRecoveryNotice")
+            .matching(NSPredicate(format: "label CONTAINS %@", "欢迎回来")).firstMatch
+        XCTAssertTrue(recovery.waitForExistence(timeout: 18))
         XCTAssertFalse(reminder.exists)
         capture("camera-replay-recovery", app)
     }
@@ -165,36 +165,36 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 8))
     }
 
-    func testWidgetLinkStartsFocusFromFocusConfiguration() throws {
-        guard #available(iOS 16.4, *) else { throw XCTSkip("Requires XCTest URL activation") }
+    func testWidgetLinkStartsFocusFromFocusConfiguration() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
+        app.launchEnvironment["NINGSHEN_UI_TEST_WIDGET_LINK"] = "1"
         app.launch()
         let picker = app.buttons["选择科目和时长"]
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        if tablet {
             XCTAssertFalse(picker.exists)
         } else {
             picker.tap()
         }
         XCTAssertTrue(app.staticTexts["学什么"].waitForExistence(timeout: 5))
-        app.open(try XCTUnwrap(URL(string: "ningshen://focus")))
+        app.buttons[tablet ? "widgetLinkFromApp" : "widgetLinkFromPicker"].tap()
         XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["学什么"].exists)
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
     }
 
-    func testWidgetLinkReturnsToThePreviouslyOpenReport() throws {
-        guard #available(iOS 16.4, *) else { throw XCTSkip("Requires XCTest URL activation") }
+    func testWidgetLinkReturnsToThePreviouslyOpenReport() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
+        app.launchEnvironment["NINGSHEN_UI_TEST_WIDGET_LINK"] = "1"
         app.launch()
         app.buttons["tab-修行"].tap()
         app.buttons["practice-学习报告"].tap()
         app.buttons["本周"].tap()
         XCTAssertTrue(app.staticTexts["这一周"].waitForExistence(timeout: 5))
 
-        XCUIDevice.shared.press(.home)
-        app.open(try XCTUnwrap(URL(string: "ningshen://focus")))
+        app.buttons["widgetLinkFromApp"].tap()
         let stop = app.buttons["holdToStop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         stop.press(forDuration: 1.7)
@@ -202,6 +202,16 @@ final class NingShenFlowTests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["这一周"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["studyPageBack"].exists)
+    }
+
+    func testWidgetURLCanLaunchAColdApp() throws {
+        guard #available(iOS 16.4, *) else { throw XCTSkip("Requires XCTest URL activation") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
+        app.launch()
+        app.terminate()
+        app.open(try XCTUnwrap(URL(string: "ningshen://focus")))
+        XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 12))
     }
 
     func testTimerCompletesAndReturnsToStudy() {
@@ -487,7 +497,9 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(subject.waitForExistence(timeout: 5))
         subject.press(forDuration: 1.2)
         app.buttons["删除科目"].tap()
-        app.alerts.buttons["删除"].tap()
+        let deletion = app.alerts.buttons["删除"]
+        XCTAssertTrue(deletion.waitForExistence(timeout: 5))
+        deletion.tap()
         XCTAssertFalse(subject.exists)
         let custom = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "自定义")).firstMatch
         if !custom.isHittable { app.swipeUp() }

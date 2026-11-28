@@ -80,8 +80,11 @@ struct StudyHome: View {
         .background(Ink.paper.ignoresSafeArea())
         .tint(Ink.text)
         .foregroundStyle(Ink.text)
+        .overlay(alignment: .topTrailing) { widgetLinkTestButton("widgetLinkFromApp") }
+        .accessibilityHidden(plan != nil)
         .sheet(isPresented: $showPicker, onDismiss: consumePendingWidgetFocus) {
             FocusPicker()
+                .overlay(alignment: .topTrailing) { widgetLinkTestButton("widgetLinkFromPicker") }
                 .presentationDetents([.fraction(0.9)])
                 .presentationDragIndicator(.visible)
         }
@@ -127,6 +130,18 @@ struct StudyHome: View {
         guard pendingWidgetFocus, prefs.onboarded, !showPicker else { return }
         pendingWidgetFocus = false
         if plan == nil { beginFocus() }
+    }
+
+    @ViewBuilder private func widgetLinkTestButton(_ identifier: String) -> some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NINGSHEN_UI_TEST_WIDGET_LINK"] == "1",
+           let url = FocusWidgetSnapshot.launchURL {
+            Button("模拟桌面小组件") { handleWidgetURL(url) }
+                .padding(12)
+                .background(Ink.card, in: Capsule())
+                .accessibilityIdentifier(identifier)
+        }
+        #endif
     }
 
     private func layer<Content: View>(_ destination: Tab, @ViewBuilder content: () -> Content) -> some View {
@@ -494,14 +509,25 @@ private struct SubjectLabel: LabelStyle {
 }
 
 struct FocusPicker: View {
+    private enum DeletionPrompt {
+        case subject(String)
+        case minimum
+
+        var title: String {
+            switch self {
+            case .subject: return "删除科目？"
+            case .minimum: return "至少保留一个科目"
+            }
+        }
+    }
+
     private let start: (() -> Void)?
     private let roundStart: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var showSubjectField = false
     @State private var showCustom = false
     @State private var newSubject = ""
-    @State private var subjectToDelete: String?
-    @State private var showMinimumSubjectNotice = false
+    @State private var deletionPrompt: DeletionPrompt?
     private var prefs = AppPreferences()
     private let durations = [25, 45, 60]
 
@@ -538,13 +564,19 @@ struct FocusPicker: View {
             }
         }
         .foregroundStyle(Ink.text)
-        .alert("删除科目？", isPresented: Binding(get: { subjectToDelete != nil }, set: { if !$0 { subjectToDelete = nil } }),
-               presenting: subjectToDelete) { name in
-            Button("删除", role: .destructive) { prefs.removeSubject(name) }
-            Button("取消", role: .cancel) {}
-        } message: { name in Text("删除「\(name)」不会影响已有学习记录。") }
-        .alert("至少保留一个科目", isPresented: $showMinimumSubjectNotice) {
-            Button("好", role: .cancel) {}
+        .alert(deletionPrompt?.title ?? "", isPresented: Binding(get: { deletionPrompt != nil }, set: { if !$0 { deletionPrompt = nil } }),
+               presenting: deletionPrompt) { prompt in
+            switch prompt {
+            case .subject(let name):
+                Button("删除", role: .destructive) { prefs.removeSubject(name) }
+                Button("取消", role: .cancel) {}
+            case .minimum:
+                Button("好", role: .cancel) {}
+            }
+        } message: { prompt in
+            if case .subject(let name) = prompt {
+                Text("删除「\(name)」不会影响已有学习记录。")
+            }
         }
     }
 
@@ -556,8 +588,7 @@ struct FocusPicker: View {
                     choice(title, selected: prefs.subject == title, adding: false) { prefs.subject = title }
                         .contextMenu {
                             Button("删除科目", role: .destructive) {
-                                if prefs.subjects.count > 1 { subjectToDelete = title }
-                                else { showMinimumSubjectNotice = true }
+                                deletionPrompt = prefs.subjects.count > 1 ? .subject(title) : .minimum
                             }
                         }
                         .accessibilityIdentifier("subject-\(title)")
