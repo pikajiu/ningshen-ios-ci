@@ -1,0 +1,7 @@
+NingShen.xcodeproj/
+BuildSupport/Info.plist
+BuildSupport/WidgetInfo.plist
+build/
+package/
+*.ipa
+.DS_Store

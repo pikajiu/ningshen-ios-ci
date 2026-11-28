@@ -1,0 +1,86 @@
+name: NingShen
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  NingShen:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: NingShenWidget
+        embed: true
+    info:
+      path: BuildSupport/Info.plist
+      properties:
+        CFBundleDisplayName: 凝神
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSCameraUsageDescription: 专注和摄像头自检时使用前置摄像头判断你是否在座。画面只在设备上分析，不保存。
+        NSPhotoLibraryAddUsageDescription: 你点击保存图片后，凝神会把这张修行纪念卡存入照片。
+        NingShenFeedbackOrigin: $(NINGSHEN_FEEDBACK_ORIGIN)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.pikajiu.ningshen.ios.focus
+            CFBundleURLSchemes: [ningshen]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pikajiu.ningshen.ios
+        CODE_SIGN_ENTITLEMENTS: BuildSupport/AppGroup.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "6"
+  NingShenWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    info:
+      path: BuildSupport/WidgetInfo.plist
+      properties:
+        CFBundleDisplayName: 凝神专注
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pikajiu.ningshen.ios.widget
+        CODE_SIGN_ENTITLEMENTS: BuildSupport/AppGroup.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "6"
+  NingShenTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: NingShen
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+  NingShenUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: NingShen
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: NingShen
+schemes:
+  NingShen:
+    build:
+      targets:
+        NingShen: all
+    test:
+      targets: [NingShenTests, NingShenUITests]

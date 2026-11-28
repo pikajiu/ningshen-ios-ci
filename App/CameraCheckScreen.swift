@@ -1,0 +1,243 @@
+import AVFoundation
+import SwiftUI
+import UIKit
+
+struct CameraCheckScreen: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var camera = FocusCamera()
+    @State private var run: UUID?
+    @State private var observation = FocusCamera.Observation.starting
+    @State private var monitor = PresenceMonitor()
+    @State private var clock = FocusClock(targetSeconds: 0)
+    @State private var processedFrames = 0
+    @State private var now: TimeInterval = 0
+    @State private var decision = FocusClock.Presence.unverified
+    @State private var startedAt: TimeInterval = 0
+    @State private var transitions: [Transition] = []
+
+    private struct Transition: Identifiable {
+        let id = UUID()
+        let seconds: Int
+        let label: String
+    }
+
+    var body: some View {
+        StudyPage("摄像头自检", detail: true) {
+            DisclosureGroup("怎么测试") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("正对前置摄像头，在稳定光线下坐约 15 秒。再试试转头、离座和遮住镜头，观察下方判定。")
+                    Text("预览与分析都在本机进行，不保存画面，也不写入学习记录。")
+                }
+                .font(.footnote).foregroundStyle(Ink.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            }
+            if run == nil {
+                Button("开始自检", action: start).buttonStyle(StudyButton())
+            } else {
+                Button("停止自检", action: stop).buttonStyle(StudyButton())
+                if phase == .active { preview }
+            }
+            if observation.reason == .permission,
+               let settings = URL(string: UIApplication.openSettingsURLString) {
+                Link("去开启相机权限", destination: settings).frame(minHeight: 44)
+                    .accessibilityIdentifier("openCameraCheckSettings")
+            }
+            if run != nil || processedFrames > 0 || observation.reading == .unavailable {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("当前判定").font(.footnote).foregroundStyle(Ink.muted)
+                    Text(decisionLabel).font(.headline)
+                        .accessibilityIdentifier("cameraCheckDecision")
+                    Text(observation.reason.rawValue)
+                        .font(.footnote).foregroundStyle(Ink.muted)
+                        .accessibilityIdentifier("cameraCheckReason")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .studyCard()
+                VStack(spacing: 12) {
+                    LabeledContent("取帧", value: "\(processedFrames) 张 · \(frameAge)")
+                    LabeledContent("画面亮度", value: observation.light.map { String(format: "%.0f / 255", $0) } ?? "—")
+                    LabeledContent("识别到的人脸", value: observation.faceCount.map { String($0) } ?? "—")
+                    LabeledContent("亮度基准", value: observation.calibrated ? "已建立" : "未建立")
+                    LabeledContent("姿态基准", value: monitor.yawReady ? "已建立" : "建立中")
+                    LabeledContent("头部姿态偏离", value: yawDeviation)
+                    LabeledContent("识别质量", value: qualityLabel)
+                }
+                .studyCard()
+                VStack(spacing: 12) {
+                    LabeledContent("计时", value: clock.waiting ? "已暂停" : run != nil ? "进行中" : "已停止")
+                    LabeledContent("本次离座或转头", value: "\(Int(clock.interruption)) 秒")
+                    LabeledContent("有效专注", value: "\(Int(clock.focused)) 秒")
+                    LabeledContent("已结算提醒", value: "\(clock.reminders) 次")
+                    if clock.showReminder {
+                        Text("当前这一段已触发提醒").font(.subheadline).foregroundStyle(Ink.accent)
+                        Button("模拟标记误报") {
+                            if clock.interruptionKind == .turned { monitor.resetYaw() }
+                            clock.markFalseAlarm()
+                        }.frame(minHeight: 44)
+                    }
+                }
+                .studyCard()
+            }
+            if !transitions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("本次状态记录").font(.headline)
+                    ForEach(transitions.reversed()) { event in
+                        Text("+\(event.seconds) 秒  \(event.label)")
+                            .font(.footnote).monospacedDigit()
+                    }
+                    ShareLink(item: transitions.map { "+\($0.seconds) 秒  \($0.label)" }.joined(separator: "\n")) {
+                        Label("分享状态记录", systemImage: "square.and.arrow.up")
+                    }.frame(minHeight: 44)
+                }
+                .studyCard()
+            }
+        }
+        .onChange(of: phase) { if $0 == .background { stop() } }
+        .onDisappear(perform: stop)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size) { _ in
+                    camera.setOrientation(CameraOrientation.current)
+                }
+            }
+        }
+        .task(id: run) {
+            guard run != nil else { return }
+            while !Task.isCancelled {
+                now = ProcessInfo.processInfo.systemUptime
+                decision = monitor.evaluate(observation, at: now)
+                clock.update(at: now, presence: decision)
+                recordTransition()
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { break }
+            }
+        }
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("前置摄像头实时画面").font(.subheadline).fontWeight(.medium)
+                .accessibilityIdentifier("cameraCheckPreviewTitle")
+            ZStack {
+                Color.black
+                if processedFrames > 0 && observation.reading != .unavailable {
+                    CameraCheckPreview(camera: camera, orientation: CameraOrientation.current)
+                        .accessibilityLabel("前置摄像头实时预览")
+                } else {
+                    Text("等待摄像头画面")
+                        .font(.footnote)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
+            .frame(height: 224)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .privacySensitive()
+        }
+        .studyCard()
+    }
+
+    private var frameAge: String {
+        guard run != nil else { return "已停止" }
+        guard let time = observation.capturedAt else { return "等待画面" }
+        return String(format: "%.1f 秒前", max(0, now - time))
+    }
+
+    private var yawDeviation: String {
+        guard case .present(let pose) = observation.reading(at: now), let pose, pose.isFinite,
+              let reference = monitor.yawReference else { return "—" }
+        return String(format: "%.0f°", abs(pose - reference))
+    }
+
+    private var qualityLabel: String {
+        switch monitor.status {
+        case .good: return "正常"
+        case .unseen: return "尚未稳定识别到脸"
+        case .flicker: return "识别时有时无"
+        case .stalled: return "缺少可信画面"
+        }
+    }
+
+    private var decisionLabel: String {
+        if observation.reading == .unavailable { return "自检未启动" }
+        switch decision {
+        case .unverified: return "不可信，继续计时"
+        case .present: return "在座"
+        case .absent: return "离座候选"
+        case .turned: return "转头候选"
+        }
+    }
+
+    private func start() {
+        let id = UUID()
+        run = id
+        observation = .starting
+        monitor = PresenceMonitor()
+        clock = FocusClock(targetSeconds: 0)
+        decision = .unverified
+        processedFrames = 0
+        startedAt = ProcessInfo.processInfo.systemUptime
+        transitions = []
+        camera.start(id: id, orientation: CameraOrientation.current) { sample in
+            guard run == id else { return }
+            if sample == .starting { monitor = PresenceMonitor() }
+            if sample.capturedAt != nil { processedFrames += 1 }
+            observation = sample
+            if sample.reading == .unavailable { stop() }
+        }
+    }
+
+    private func recordTransition() {
+        let timer = clock.showReminder ? "触发提醒" : clock.waiting ? "暂停" : "计时"
+        let reason = observation.reading(at: now) == .unverified && observation.capturedAt.map({ now - $0 >= 2 }) == true
+            ? "画面已过期" : observation.reason.rawValue
+        let label = "\(decisionLabel) · \(timer) · \(reason)"
+        guard transitions.last?.label != label else { return }
+        transitions.append(Transition(seconds: Int(max(0, now - startedAt)), label: label))
+        if transitions.count > 24 { transitions.removeFirst() }
+    }
+
+    private func stop() {
+        guard run != nil else { return }
+        run = nil
+        clock.pause()
+        camera.stop()
+    }
+}
+
+private struct CameraCheckPreview: UIViewRepresentable {
+    let camera: FocusCamera
+    let orientation: AVCaptureVideoOrientation
+
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.previewLayer.videoGravity = .resizeAspect
+        return view
+    }
+
+    func updateUIView(_ view: PreviewView, context: Context) {
+        let layer = view.previewLayer
+        camera.connectPreview(layer)
+        guard let connection = layer.connection else { return }
+        if connection.isVideoOrientationSupported && connection.videoOrientation != orientation {
+            connection.videoOrientation = orientation
+        }
+        if connection.isVideoMirroringSupported {
+            if connection.automaticallyAdjustsVideoMirroring {
+                connection.automaticallyAdjustsVideoMirroring = false
+            }
+            if !connection.isVideoMirrored { connection.isVideoMirrored = true }
+        }
+    }
+
+    static func dismantleUIView(_ view: PreviewView, coordinator: ()) {
+        view.previewLayer.session = nil
+    }
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+}

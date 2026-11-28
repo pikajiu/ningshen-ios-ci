@@ -1,0 +1,1026 @@
+import Photos
+import SwiftUI
+
+struct FocusScreen: View {
+    let plan: FocusPlan
+    let normalAppearance: ColorScheme
+    let openFoxBook: () -> Void
+    @ObservedObject var log: StudyLog
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var clock: FocusClock
+    @State private var camera = FocusCamera()
+    @State private var cameraRun: UUID?
+    @State private var observation = FocusCamera.Observation.starting
+    @State private var monitor = PresenceMonitor()
+    private var reading: FocusCamera.Reading { observation.reading }
+    @State private var hint: PresenceQuality.Status?
+    @State private var hintHistory: [PresenceQuality.Status: [TimeInterval]] = [:]
+    @State private var backgroundedAt: TimeInterval?
+    @State private var notice: String?
+    @State private var noticeUntil: TimeInterval = 0
+    #if DEBUG
+    @State private var replay = FocusPresenceReplay.configured
+    #endif
+    @State private var result: StudyRecord?
+    @State private var settlement: FocusSettlement?
+    @State private var saveFailed = false
+    @State private var showRewardShop = false
+    @State private var endConfirmation = false
+    @State private var countdown = 3
+    @State private var nextCountAt: TimeInterval = 0
+    @State private var lastTouch: TimeInterval = 0
+    @State private var dimmed = false
+    @State private var savedBrightness: CGFloat?
+    @State private var dimmedDisplay: UIScreen?
+    @State private var holdProgress = 0.0
+    @State private var restUntil: Date?
+    @State private var restFinished = false
+    @State private var tailGrowth = 0.0
+    @State private var tailGlow = false
+    @State private var showTailText = false
+    @State private var stage = Stage.focus
+    private var prefs = AppPreferences()
+
+    private enum Stage { case focus, done, rest, newTail, memoryCard }
+
+    init(plan: FocusPlan, log: StudyLog, normalAppearance: ColorScheme, openFoxBook: @escaping () -> Void) {
+        self.plan = plan
+        self.log = log
+        self.normalAppearance = normalAppearance
+        self.openFoxBook = openFoxBook
+        _clock = State(initialValue: FocusClock(targetSeconds: Double(plan.minutes * 60)))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let tablet = geometry.size.width >= 700
+            let wide = geometry.size.width >= 900 && geometry.size.width > geometry.size.height
+            ScrollView {
+                VStack(spacing: 18) {
+                    switch stage {
+                    case .focus: timer(tablet: tablet, wide: wide)
+                    case .done:
+                        if let result { summary(result, tablet: tablet, wide: wide, width: geometry.size.width) }
+                    case .rest: rest(tablet: tablet, wide: wide, width: geometry.size.width)
+                    case .newTail: newTail(tablet: tablet, wide: wide, width: geometry.size.width)
+                    case .memoryCard: MemoryCardScreen(log: log, finish: { dismiss() })
+                    }
+                }
+                .frame(maxWidth: wide && stage != .memoryCard
+                    ? 1080 : tablet ? (stage == .done || stage == .newTail ? 660 : 620) : 480)
+                .frame(minHeight: max(0, geometry.size.height - 48))
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: geometry.size) { _ in
+                camera.setOrientation(CameraOrientation.current)
+            }
+        }
+        .background((nightStage ? Ink.color(0x181614) : Ink.paper).ignoresSafeArea())
+        .foregroundStyle(nightStage ? Ink.color(0xEDE6DA) : Ink.text)
+        .preferredColorScheme(nightStage ? .dark : normalAppearance)
+        .fullScreenCover(isPresented: $showRewardShop) {
+            DecorScreen(log: log, shop: true)
+                .preferredColorScheme(normalAppearance)
+        }
+        .overlay {
+            if dimmed && stage == .focus {
+                Button(action: wake) {
+                    ZStack(alignment: .bottom) {
+                        Color.black.opacity(0.72).ignoresSafeArea()
+                        Text("已调暗省电 · 轻触屏幕唤醒")
+                            .font(.footnote).foregroundStyle(Ink.muted).padding(.bottom, 136)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("唤醒屏幕")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if clock.showReminder && stage == .focus {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.48).ignoresSafeArea()
+                        .accessibilityHidden(true)
+                    reminderCard
+                }
+            }
+        }
+        .overlay(alignment: .top) {
+            if stage == .focus, let notice, !clock.showReminder && !endConfirmation {
+                Text(notice)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Ink.card, in: Capsule())
+                    .padding(.horizontal, 20).padding(.top, 10)
+                    .accessibilityIdentifier("focusRecoveryNotice")
+                    .allowsHitTesting(false)
+            }
+        }
+        .interactiveDismissDisabled()
+        .onAppear(perform: start)
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            restoreBrightness()
+            StudyAudio.shared.stop()
+            stopCamera()
+        }
+        .onChange(of: scenePhase, perform: handlePhase)
+        .task {
+            while !Task.isCancelled {
+                tick()
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { break }
+            }
+        }
+        .onChange(of: clock.waiting) {
+            if $0 {
+                wake()
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        }
+        .onChange(of: clock.showReminder) { if $0 { UINotificationFeedbackGenerator().notificationOccurred(.warning) } }
+        .alert("现在就结束吗？", isPresented: $endConfirmation) {
+            Button("再坚持一下", role: .cancel, action: wake)
+            Button("结束本次", role: .destructive) { dismiss() }
+        } message: { Text("不满 5 分钟的专注不会计入修为") }
+    }
+
+    private var nightStage: Bool { stage == .focus || stage == .newTail || stage == .memoryCard }
+
+    private func timer(tablet: Bool, wide: Bool) -> some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("\(plan.subject) · 第 \(log.todaySessionCount + 1) 个番茄")
+                    .font(.system(size: tablet ? 22 : 16, weight: .medium))
+                Spacer()
+                Button {
+                    wake()
+                    prefs.noise = prefs.noise.next
+                    if countdown == 0 { StudyAudio.shared.play(prefs.noise) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform").font(.title3)
+                            .frame(width: 44, height: 44)
+                            .background(Ink.color(0x23201C), in: Circle())
+                        Text(prefs.noise == .off ? "关" : prefs.noise.title)
+                            .font(.caption).foregroundStyle(Ink.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("白噪音，\(prefs.noise == .off ? "关" : prefs.noise.title)")
+            }
+            if countdown == 0 { cameraBanner }
+            Spacer(minLength: 16)
+            if countdown > 0 {
+                VStack(spacing: 16) {
+                    Text("\(countdown)").font(.system(size: 88, weight: .light)).monospacedDigit()
+                    Text("坐好，马上开始").font(.subheadline).foregroundStyle(Ink.muted)
+                }
+                .frame(minHeight: tablet ? 460 : 330)
+            } else {
+                let layout = wide ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(spacing: tablet ? 28 : 14))
+                layout {
+                    if tablet {
+                        let circleSize: CGFloat = wide ? 360 : 420
+                        ZStack {
+                            Circle().fill(Ink.card).overlay(Circle().stroke(Ink.line))
+                            fox(size: circleSize - 38, open: clock.waiting, breathing: true)
+                        }.frame(width: circleSize, height: circleSize)
+                    } else {
+                        fox(size: 260, open: clock.waiting, breathing: true)
+                    }
+                    timerReadout(tablet: tablet, wide: wide)
+                }.frame(maxWidth: .infinity)
+            }
+            Spacer(minLength: 18)
+            stopControl
+        }
+        .simultaneousGesture(TapGesture().onEnded { wake() })
+    }
+
+    private func timerReadout(tablet: Bool, wide: Bool) -> some View {
+        VStack(spacing: tablet ? 18 : 14) {
+            if tablet { Text(statusText).font(.body).foregroundStyle(Ink.muted) }
+            Text(clockString(clock.displayedSeconds))
+                .font(.system(size: wide ? 128 : tablet ? 138 : 52, weight: .light))
+                .monospacedDigit()
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .accessibilityLabel("专注计时 \(StudyRecord.duration(clock.displayedSeconds))")
+            if tablet {
+                VStack(spacing: 10) {
+                    if plan.minutes > 0 {
+                        ProgressView(value: min(1, clock.focused / Double(plan.minutes * 60))).tint(Ink.gold)
+                    }
+                    HStack {
+                        Text("已专注 \(Int(clock.focused) / 60) 分钟")
+                        Spacer()
+                        Text(plan.minutes == 0 ? "不限时" : "共 \(plan.minutes) 分钟")
+                    }.font(.footnote).foregroundStyle(Ink.muted)
+                }.frame(maxWidth: 480)
+            } else {
+                Text(statusText).font(.subheadline).multilineTextAlignment(.center).foregroundStyle(Ink.muted)
+            }
+        }
+        .frame(maxWidth: tablet ? .infinity : nil)
+    }
+
+    private var stopControl: some View {
+        VStack(spacing: 9) {
+            ZStack {
+                Circle().stroke(Ink.line, lineWidth: 3)
+                Circle().trim(from: 0, to: holdProgress).stroke(Ink.text, lineWidth: 3).rotationEffect(.degrees(-90))
+                Circle().fill(Ink.color(0x23201C)).padding(4)
+                RoundedRectangle(cornerRadius: 3).fill(Ink.color(0xEDE6DA)).frame(width: 14, height: 14)
+            }
+            .frame(width: 68, height: 68)
+            .contentShape(Circle())
+            .onLongPressGesture(minimumDuration: 1.5, maximumDistance: 24, pressing: { pressing in
+                wake()
+                if pressing {
+                    withAnimation(.linear(duration: 1.5)) { holdProgress = 1 }
+                } else { holdProgress = 0 }
+            }, perform: requestEnd)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("按住一点五秒结束专注")
+            .accessibilityIdentifier("holdToStop")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { requestEnd() }
+            Text("按住结束").font(.footnote).foregroundStyle(Ink.muted)
+        }
+    }
+
+    @ViewBuilder private var cameraBanner: some View {
+        if let hint {
+            HStack {
+                Text(hintText(hint)).font(.footnote)
+                Spacer()
+                Button("知道了") { self.hint = nil; wake() }.frame(minHeight: 44)
+            }.studyCard()
+        } else if reading == .unavailable {
+            let needsPermission = observation.reason == .permission
+            HStack {
+                Text(needsPermission ? "摄像头没开，这次只计时，不统计走神" : "阿凝暂时看不清，这次先只计时，不统计走神")
+                    .font(.footnote)
+                    .accessibilityIdentifier("focusCameraFallback")
+                Spacer()
+                if needsPermission, let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Link("去开启", destination: settings).frame(minHeight: 44)
+                        .accessibilityIdentifier("openFocusCameraSettings")
+                }
+            }.studyCard()
+        }
+    }
+
+    private var reminderCard: some View {
+        let turned = clock.interruptionKind == .turned
+        return VStack(spacing: 16) {
+            Text("\(turned ? "你看向别处" : "你离开了") \(StudyRecord.duration(Int(clock.interruption)))")
+                .font(.title2).accessibilityIdentifier("focusDistractionReminder")
+            Text(turned ? "阿凝在等你。转回来就会自动继续。" : "阿凝在等你。回到座位就会自动继续。")
+                .font(.subheadline).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
+            Button(turned ? "我转回来了" : "我回来了") { clock.dismissReminder() }
+                .buttonStyle(StudyButton())
+            Button(turned ? "我一直在看，是误报" : "我一直在，是误报") {
+                if turned { monitor.resetYaw() }
+                clock.markFalseAlarm()
+            }
+                .frame(minHeight: 44).buttonStyle(.plain)
+        }
+        .padding(24)
+        .frame(maxWidth: 440)
+        .foregroundStyle(Ink.text)
+        .background(Ink.paper, in: RoundedRectangle(cornerRadius: 28))
+        .environment(\.colorScheme, normalAppearance)
+        .padding(.horizontal, 12)
+    }
+
+    private func summary(_ record: StudyRecord, tablet: Bool, wide: Bool, width: CGFloat) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+            : AnyLayout(VStackLayout(spacing: tablet ? 24 : 12))
+        return layout {
+            if tablet {
+                tabletSummary(record, foxSize: wide ? min(260, width * 0.18) : 260)
+            } else {
+                compactSummary(record)
+            }
+            VStack(spacing: 12) {
+                if !saveFailed && (tablet || (settlement?.stones ?? 0) > 0) {
+                    rewardCard(record, tablet: tablet)
+                }
+                Spacer(minLength: 16)
+                summaryActions(tablet: tablet, wide: wide)
+            }
+            .frame(width: wide ? min(360, (width - 48) * 0.33) : nil)
+        }
+    }
+
+    private func compactSummary(_ record: StudyRecord) -> some View {
+        VStack(spacing: 12) {
+            if settlement?.reachedGoal == true {
+                Seal(top: "已功", bottom: "毕课").frame(width: 80, height: 80)
+                    .accessibilityLabel("功课已毕")
+                Text("今天的目标完成了").font(.footnote).foregroundStyle(Ink.muted)
+            } else { fox(size: 80) }
+            Text("这一轮").font(.subheadline).foregroundStyle(Ink.muted)
+            settlementMinutes(record, tablet: false)
+            Text("走神 \(record.reminders) 次，离开的时间不计入").font(.footnote).foregroundStyle(Ink.muted)
+            if let switches = record.switches, switches > 0 {
+                Text("切屏 \(switches) 次").font(.footnote).foregroundStyle(Ink.muted)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("修为 +\(settlement?.gain ?? 0)").fontWeight(.medium)
+                ProgressView(value: tailProgress).tint(Ink.text).accessibilityLabel("当前尾段修为进度")
+                Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
+            }
+            .studyCard()
+            if record.minutes < 5 { Text("满 5 分钟开始积累修为").font(.footnote).foregroundStyle(Ink.muted) }
+        }
+    }
+
+    private func tabletSummary(_ record: StudyRecord, foxSize: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HStack(spacing: 22) {
+                Seal(top: "已功", bottom: "毕课").frame(width: 96, height: 96)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("功课已毕").font(.system(size: 40, weight: .bold)).tracking(6)
+                        .accessibilityAddTraits(.isHeader)
+                    if settlement?.reachedGoal == true {
+                        Text("今天的目标完成了").foregroundStyle(Ink.accent)
+                    }
+                }
+            }
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Text("这一轮").font(.subheadline).foregroundStyle(Ink.muted)
+                    settlementMinutes(record, tablet: true)
+                    Text("走神 \(record.reminders) 次，离开的时间不计入 · 切屏 \(record.switches ?? 0) 次")
+                        .font(.subheadline).foregroundStyle(Ink.muted)
+                    Text("修为 +\(settlement?.gain ?? 0)").font(.system(size: 22, weight: .bold))
+                    Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
+                    GeometryReader { geometry in
+                        Capsule().fill(Ink.paper).overlay(alignment: .leading) {
+                            Capsule().fill(Ink.text).frame(width: geometry.size.width * CGFloat(tailProgress))
+                        }
+                    }
+                    .frame(height: 8)
+                    .accessibilityHidden(true)
+                    Text("当前尾段修为进度").font(.caption).foregroundStyle(Ink.muted)
+                        .accessibilityValue("\(Int(tailProgress * 100))%")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack {
+                    Circle().fill(Ink.paper).overlay(Circle().strokeBorder(Ink.line))
+                    fox(size: foxSize * 0.92)
+                }
+                .frame(width: foxSize, height: foxSize)
+            }
+        }
+        .padding(36)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.soft, in: RoundedRectangle(cornerRadius: 32))
+    }
+
+    private func settlementMinutes(_ record: StudyRecord, tablet: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: tablet ? 10 : 6) {
+            Text("\(record.minutes)")
+                .font(.system(size: tablet ? 140 : 64, weight: tablet ? .bold : .light))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+            Text("分钟").font(.system(size: tablet ? 26 : 18)).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("focusResult")
+    }
+
+    private func rewardCard(_ record: StudyRecord, tablet: Bool) -> some View {
+        let stones = settlement?.stones ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("获得灵石", systemImage: "diamond").fontWeight(.medium)
+                Spacer()
+                Text("+\(stones)").font(tablet ? .largeTitle : .headline).foregroundStyle(Ink.gold)
+            }
+            if stones > 0 {
+                VStack(spacing: 8) {
+                    LabeledContent("专注 \(record.minutes) 分钟", value: "+\(record.minutes)")
+                    if let goal = settlement?.goalStones, goal > 0 {
+                        LabeledContent("达成每日目标", value: "+\(goal)")
+                    }
+                    if let streak = settlement?.streakStones, streak > 0 {
+                        LabeledContent("连续打卡 \(log.streak) 天", value: "+\(streak)")
+                    }
+                }
+                .font(.footnote).foregroundStyle(Ink.muted)
+            }
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("现有 \(log.practice.stones) 颗")
+                    if let item = DecorItem.catalog.filter({ $0.cost > 0 && !log.practice.owned.contains($0.id) })
+                        .min(by: { $0.cost < $1.cost }) {
+                        let remaining = item.cost - log.practice.stones
+                        Text(remaining > 0 ? "再学 \(remaining) 分钟可换“\(item.title)”" : "够兑换“\(item.title)”了")
+                    }
+                }
+                .font(.footnote).foregroundStyle(Ink.muted)
+                Spacer(minLength: 12)
+                Button("去兑换 ›") { showRewardShop = true }
+                    .font(.footnote).foregroundStyle(Ink.gold)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("去书斋商店兑换")
+                    .accessibilityIdentifier("openSettlementShop")
+            }
+        }
+        .studyCard()
+    }
+
+    @ViewBuilder private func summaryActions(tablet: Bool, wide: Bool) -> some View {
+        if saveFailed, let result {
+            Button("重试保存") { save(result) }.buttonStyle(StudyButton())
+            Text("这次记录暂时没有保存。").font(.footnote).foregroundStyle(Ink.accent)
+        } else if tablet {
+            let layout = wide ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                if prefs.breakMinutes > 0 {
+                    Button(action: beginRest) {
+                        Text("休息 \(prefs.breakMinutes) 分钟").frame(minHeight: 60)
+                    }
+                    .buttonStyle(StudyButton())
+                }
+                ShareLink(item: shareSummary) {
+                    Text("分享今日打卡").frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Ink.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Ink.line))
+                }
+                .buttonStyle(.plain)
+            }
+            Button(grewTail ? "继续" : "完成", action: finishMilestone)
+                .frame(maxWidth: .infinity, minHeight: 56).foregroundStyle(Ink.muted)
+        } else {
+            Button(grewTail ? "继续" : "完成", action: finishMilestone).buttonStyle(StudyButton())
+            if prefs.breakMinutes > 0 {
+                Button("休息 \(prefs.breakMinutes) 分钟", action: beginRest)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Ink.card, in: Capsule())
+            }
+            ShareLink("分享今日打卡", item: shareSummary).frame(minHeight: 44)
+        }
+    }
+
+    private var shareSummary: String {
+        "今天和白狐\(prefs.foxName)一起在凝神专注了 \(PracticeRules.duration(log.todayMinutes))。"
+    }
+
+    private var settlementTailLabel: String {
+        let index = min(settlement?.tailsAfter ?? 1, 8)
+        let current = floor(Double(log.practice.minutes) / 6) / 10
+        let target = PracticeRules.thresholds(prefs.goalHours)[index]
+        return "\(PracticeRules.names[index])  \(current.formatted())/\(target.formatted()) 小时"
+    }
+
+    private var tailProgress: Double {
+        let thresholds = PracticeRules.thresholds(prefs.goalHours)
+        let hours = Double(log.practice.minutes) / 60
+        let count = PracticeRules.tails(hours: hours, goal: prefs.goalHours)
+        guard count < 9 else { return 1 }
+        let start = thresholds[count - 1]
+        return min(1, max(0, (hours - start) / max(0.1, thresholds[count] - start)))
+    }
+
+    private var grewTail: Bool {
+        guard let settlement else { return false }
+        return settlement.tailsAfter > settlement.tailsBefore
+    }
+
+    private func rest(tablet: Bool, wide: Bool, width: CGFloat) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let seconds = max(0, Int(ceil((restUntil ?? timeline.date).timeIntervalSince(timeline.date))))
+            let dialSize: CGFloat = wide ? min(480, (width - 192) * 0.46) : tablet ? 520 : 240
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 64))
+                : AnyLayout(VStackLayout(spacing: tablet ? 32 : 20))
+            layout {
+                if !wide { Spacer(minLength: 0) }
+                restDial(seconds: seconds, size: dialSize, tablet: tablet)
+                VStack(alignment: wide ? .leading : .center, spacing: tablet ? 22 : 16) {
+                    if tablet {
+                        Text(seconds == 0 ? "休息好了" : "休息一下")
+                            .tracking(2).foregroundStyle(Ink.muted)
+                    }
+                    Text(tablet || seconds > 0 ? clockString(seconds) : "休息好了")
+                        .font(.system(size: tablet ? 160 : 48, weight: .light)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.45)
+                    Text("阿凝也伸个懒腰")
+                        .font(tablet ? .title2 : .body)
+                        .tracking(tablet ? 2 : 0)
+                        .foregroundStyle(tablet ? Ink.text : Ink.muted)
+                    if wide { restActions(finished: seconds == 0, tablet: true, horizontal: false) }
+                }
+                .frame(maxWidth: wide ? 460 : .infinity, alignment: wide ? .leading : .center)
+                if !wide {
+                    Spacer(minLength: 16)
+                    restActions(finished: seconds == 0, tablet: tablet, horizontal: tablet)
+                }
+            }
+            .onAppear { if seconds == 0 { endRest() } }
+            .onChange(of: seconds) { if $0 == 0 { endRest() } }
+        }
+    }
+
+    private func restDial(seconds: Int, size: CGFloat, tablet: Bool) -> some View {
+        let progress = 1 - min(1, Double(seconds) / Double(max(1, prefs.breakMinutes * 60)))
+        return ZStack {
+            if tablet {
+                Circle().fill(Ink.soft)
+                Circle().strokeBorder(Ink.line, lineWidth: 4)
+                Circle().trim(from: 0, to: progress)
+                    .stroke(Ink.reportHeat[3], style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .accessibilityLabel("休息进度")
+                    .accessibilityValue("\(Int(progress * 100))%")
+            }
+            fox(size: tablet ? size * 0.85 : size, breathing: true)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func restActions(finished: Bool, tablet: Bool, horizontal: Bool) -> some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 16))
+        return layout {
+            if tablet || finished {
+                Button { dismiss() } label: {
+                    Text("再学一轮").frame(minHeight: tablet ? 60 : 56)
+                }
+                .buttonStyle(StudyButton())
+                .disabled(!finished)
+                .opacity(finished ? 1 : 0.5)
+            }
+            if tablet || !finished {
+                Button {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    stage = .done
+                } label: {
+                    Text("提前结束")
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Ink.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Ink.line))
+                }
+                .buttonStyle(.plain)
+                .disabled(finished)
+                .opacity(finished ? 0.5 : 1)
+            }
+        }
+    }
+
+    private func newTail(tablet: Bool, wide: Bool, width: CGFloat) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 48)) : AnyLayout(VStackLayout(spacing: tablet ? 28 : 12))
+        return layout {
+            if !wide { Spacer(minLength: 0) }
+            if let settlement {
+                let size = wide ? min(540, (width - 144) * 0.49) : min(tablet ? 620 : 300, width - 48)
+                tailIllustration(settlement, size: max(1, size),
+                                 tablet: tablet)
+            }
+            VStack(spacing: tablet ? 18 : 12) {
+                if let settlement {
+                    tailCaption(settlement, tablet: tablet, wide: wide)
+                    let actions = tablet && !wide ? AnyLayout(HStackLayout(spacing: 14))
+                        : AnyLayout(VStackLayout(spacing: tablet ? 18 : 12))
+                    actions {
+                        tailButton("收下纪念卡", height: tablet ? 60 : 56) { stage = .memoryCard }
+                        if tablet || settlement.tailsAfter == 9 {
+                            tailButton("去狐谱看看", secondary: tablet) {
+                                dismiss()
+                                openFoxBook()
+                            }
+                            .disabled(settlement.tailsAfter != 9)
+                            .opacity(settlement.tailsAfter == 9 ? 1 : 0.5)
+                        }
+                    }
+                    .padding(.top, tablet ? 18 : 8)
+                }
+                if tablet {
+                    Button("完成") { dismiss() }
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(Ink.color(0xA99D90))
+                } else {
+                    tailButton("完成") { dismiss() }
+                }
+            }
+            .frame(maxWidth: wide ? 440 : .infinity)
+        }
+        .task {
+            do {
+                if !reduceMotion {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    withAnimation(.easeOut(duration: 2.4)) { tailGlow = true }
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    withAnimation(.linear(duration: 1.8)) { tailGrowth = 1 }
+                    try await Task.sleep(nanoseconds: 1_500_000_000)
+                    withAnimation(.easeOut(duration: 0.8)) { showTailText = true }
+                } else {
+                    tailGrowth = 1
+                    showTailText = true
+                }
+                StudyAudio.shared.ring(if: prefs.chime)
+            } catch {
+                // Leaving the celebration cancels its delayed sound.
+            }
+        }
+    }
+
+    private func tailIllustration(_ settlement: FocusSettlement, size: CGFloat, tablet: Bool) -> some View {
+        ZStack {
+            RadialGradient(colors: [Ink.color(0xCDAE73).opacity(0.16), .clear],
+                           center: .center, startRadius: 0, endRadius: size / 2)
+                .opacity(tailGlow ? 1 : 0)
+                .accessibilityHidden(true)
+            if tablet {
+                Circle().fill(Ink.color(0x23201C))
+                    .overlay(Circle().strokeBorder(Ink.color(0x3A342E)))
+                    .frame(width: size * 0.78, height: size * 0.78)
+            }
+            AningFox(tails: settlement.tailsAfter, coat: prefs.coat, cushion: prefs.cushion,
+                     ornament: prefs.ornament, dimmed: log.practice.dimmed,
+                     growingFrom: settlement.tailsBefore, growthProgress: tailGrowth)
+                .frame(width: tablet ? size * 0.72 : size)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private func tailCaption(_ settlement: FocusSettlement, tablet: Bool, wide: Bool) -> some View {
+        VStack(alignment: wide ? .leading : .center, spacing: tablet ? 18 : 10) {
+            Text("第 \(tailNumber) 尾")
+                .font(tablet ? .body : .footnote).tracking(tablet ? 4 : 6).foregroundStyle(Ink.color(0xCDAE73))
+            Text("修得第\(tailNumber)尾")
+                .font(.system(size: tablet ? 64 : 30, weight: tablet ? .bold : .medium))
+                .tracking(tablet ? 8 : 4).lineLimit(1).minimumScaleFactor(0.5)
+            Text("与阿凝静坐 \(Int((Double(log.practice.minutes) / 60).rounded())) 小时")
+                .font(tablet ? .system(size: 18) : .footnote).foregroundStyle(Ink.color(0xA99D90))
+            if tablet {
+                HStack(spacing: 6) {
+                    ForEach(1...9, id: \.self) { tail in
+                        let color = tail < settlement.tailsAfter ? 0xEDE6DA : tail == settlement.tailsAfter ? 0xCDAE73 : 0x3A342E
+                        Capsule().fill(Ink.color(color)).frame(height: 6)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("已修得 \(settlement.tailsAfter) 尾")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+        .opacity(showTailText ? 1 : 0)
+        .accessibilityHidden(!showTailText)
+    }
+
+    private func tailButton(_ title: String, height: CGFloat = 56, secondary: Bool = false,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .fontWeight(.medium)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .foregroundStyle(Ink.color(secondary ? 0xEDE6DA : 0x181614))
+                .background(Ink.color(secondary ? 0x23201C : 0xEDE6DA), in: Capsule())
+                .overlay(Capsule().strokeBorder(secondary ? Ink.color(0x3A342E) : .clear))
+        }
+    }
+
+    private var tailNumber: String {
+        String(PracticeRules.names[(settlement?.tailsAfter ?? 1) - 1].dropLast())
+    }
+
+    private func fox(size: CGFloat, open: Bool = false, breathing: Bool = false) -> some View {
+        let count = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+        return AningFox(tails: count, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament,
+                        eyesOpen: open, dimmed: log.practice.dimmed, breathing: breathing).frame(width: size)
+    }
+
+    private var statusText: String {
+        if clock.waiting {
+            switch prefs.reminderTone {
+            case "严格": return "请回到专注。计时已暂停。"
+            case "幽默": return "阿凝睁眼了，等你回来。"
+            default: return "你还在吗？"
+            }
+        }
+        return !plan.cameraEnabled || reading == .unavailable ? "仅计时模式" : "阿凝陪你静坐中"
+    }
+
+    private func hintText(_ hint: PresenceQuality.Status) -> String {
+        switch hint {
+        case .unseen: return "阿凝还看不清你，请把手机正对自己。"
+        case .flicker: return "画面里的脸时有时无，请把手机放稳。"
+        case .stalled: return "识别暂时不稳定，计时会继续。"
+        case .good: return ""
+        }
+    }
+
+    private func start() {
+        guard stage == .focus, scenePhase == .active else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        wake()
+        nextCountAt = ProcessInfo.processInfo.systemUptime + 1
+    }
+
+    private func handlePhase(_ phase: ScenePhase) {
+        if stage == .rest {
+            UIApplication.shared.isIdleTimerDisabled = phase == .active && !restFinished
+            return
+        }
+        guard stage == .focus else { return }
+        if phase != .active {
+            if phase == .background && countdown == 0 && !endConfirmation {
+                backgroundedAt = ProcessInfo.processInfo.systemUptime
+            }
+            wake()
+            clock.pause()
+            StudyAudio.shared.stop()
+            stopCamera()
+            UIApplication.shared.isIdleTimerDisabled = false
+        } else {
+            if let backgroundedAt {
+                let seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - backgroundedAt))
+                self.backgroundedAt = nil
+                if seconds > 0 {
+                    clock.recordSwitch()
+                    displayNotice("刚才切出去 \(StudyRecord.duration(seconds))，这段不计入")
+                }
+            }
+            UIApplication.shared.isIdleTimerDisabled = true
+            if countdown == 0 {
+                StudyAudio.shared.play(prefs.noise)
+                startCamera()
+            } else {
+                nextCountAt = ProcessInfo.processInfo.systemUptime + 1
+            }
+        }
+    }
+
+    private func tick() {
+        guard scenePhase == .active, stage == .focus, !endConfirmation else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if notice != nil && now >= noticeUntil { notice = nil }
+        if countdown > 0 {
+            guard now >= nextCountAt else { return }
+            nextCountAt = now + 1
+            countdown -= 1
+            if countdown == 0 {
+                wake()
+                StudyAudio.shared.ring(if: prefs.chime)
+                StudyAudio.shared.play(prefs.noise)
+                startCamera()
+            } else {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            return
+        }
+        var cameraTime = now
+        #if DEBUG
+        if let frame = replay?.next() {
+            observation = frame
+            cameraTime = frame.capturedAt ?? now
+        }
+        #endif
+        var presence = FocusClock.Presence.unverified
+        if plan.cameraEnabled && reading != .unavailable {
+            presence = monitor.evaluate(observation, at: cameraTime)
+            updateQualityHint(at: cameraTime)
+        }
+        if let recovery = clock.update(at: cameraTime, presence: presence) {
+            let duration = StudyRecord.duration(recovery.seconds)
+            displayNotice(recovery.kind == .turned
+                ? "转回来了，刚才看向别处 \(duration)，这段不计入"
+                : "欢迎回来，刚才离开 \(duration)，这段不计入")
+            wake()
+        }
+        if clock.finished { finish() }
+        else if !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
+    }
+
+    private func displayNotice(_ message: String) {
+        notice = message
+        noticeUntil = ProcessInfo.processInfo.systemUptime + 3.5
+    }
+
+    private func updateQualityHint(at now: TimeInterval) {
+        let status = monitor.status
+        guard now - monitor.since >= 5 else { return }
+        if status == .good { hint = nil; return }
+        let shown = hintHistory[status, default: []]
+        if hint != status && shown.count < 2 && (shown.last.map { now - $0 >= 180 } ?? true) {
+            hint = status
+            hintHistory[status, default: []].append(now)
+            wake()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
+    private func startCamera() {
+        guard plan.cameraEnabled, cameraRun == nil else { return }
+        #if DEBUG
+        if replay != nil { return }
+        #endif
+        let id = UUID()
+        cameraRun = id
+        camera.start(id: id, orientation: CameraOrientation.current) { sample in
+            guard cameraRun == id else { return }
+            if sample == .starting { monitor = PresenceMonitor() }
+            observation = sample
+        }
+    }
+
+    private func stopCamera() {
+        guard cameraRun != nil else { return }
+        cameraRun = nil
+        observation = .starting
+        monitor = PresenceMonitor()
+        hint = nil
+        camera.stop()
+    }
+
+    private func finish() {
+        guard stage == .focus else { return }
+        wake()
+        clock.pause()
+        stopCamera()
+        StudyAudio.shared.stop()
+        StudyAudio.shared.ring(if: prefs.chime)
+        UIApplication.shared.isIdleTimerDisabled = false
+        let record = StudyRecord(subject: plan.subject, completedAt: Date(), seconds: Int(clock.focused),
+                                 reminders: clock.reminders, switches: clock.switches,
+                                 distractionSeconds: Int(clock.distractionSeconds))
+        result = record
+        stage = .done
+        if record.seconds > 0 { save(record) }
+    }
+
+    private func save(_ record: StudyRecord) {
+        do {
+            settlement = try log.save(record, dailyGoal: prefs.dailyGoal, goalHours: prefs.goalHours)
+            saveFailed = false
+        } catch {
+            SupportDiagnostics.record("保存专注记录失败")
+            saveFailed = true
+        }
+    }
+
+    private func beginRest() {
+        restUntil = Date().addingTimeInterval(Double(prefs.breakMinutes * 60))
+        restFinished = false
+        UIApplication.shared.isIdleTimerDisabled = true
+        stage = .rest
+    }
+
+    private func endRest() {
+        guard !restFinished else { return }
+        restFinished = true
+        UIApplication.shared.isIdleTimerDisabled = false
+        StudyAudio.shared.ring(if: prefs.chime)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func finishMilestone() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if grewTail {
+            stage = .newTail
+        } else { dismiss() }
+    }
+
+    private func requestEnd() {
+        wake()
+        if clock.focused < 300 {
+            clock.pause()
+            endConfirmation = true
+        } else {
+            finish()
+        }
+    }
+
+    private func wake() {
+        lastTouch = ProcessInfo.processInfo.systemUptime
+        dimmed = false
+        restoreBrightness()
+    }
+
+    private func dimScreen() {
+        guard !dimmed else { return }
+        dimmed = true
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        if let screen = scene?.screen, screen.brightness > 0.05 {
+            dimmedDisplay = screen
+            savedBrightness = screen.brightness
+            screen.brightness = 0.05
+        }
+    }
+
+    private func restoreBrightness() {
+        if let screen = dimmedDisplay, let savedBrightness, abs(screen.brightness - 0.05) < 0.001 {
+            screen.brightness = savedBrightness
+        }
+        dimmedDisplay = nil
+        savedBrightness = nil
+    }
+
+    private func clockString(_ seconds: Int) -> String {
+        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private struct Seal: View {
+    let top: String
+    let bottom: String
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(top)
+            Text(bottom)
+        }
+        .font(.system(size: 21, weight: .black))
+        .tracking(2)
+        .foregroundStyle(Ink.color(0xC2462B))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ink.color(0xC2462B), lineWidth: 2.5))
+        .rotationEffect(.degrees(-4))
+        .accessibilityElement(children: .ignore)
+    }
+}
+
+struct MemoryCardScreen: View {
+    @ObservedObject var log: StudyLog
+    let finish: () -> Void
+    private var prefs = AppPreferences()
+    @State private var photo: UIImage?
+    @State private var message: String?
+
+    init(log: StudyLog, finish: @escaping () -> Void) {
+        self.log = log
+        self.finish = finish
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            card
+            Text("一张纪念卡").font(.title.bold()).tracking(4)
+            Text("每长出一条尾巴，阿凝都会留一张卡。可以存进相册，也可以发给一起备考的人。")
+                .font(.footnote).multilineTextAlignment(.center)
+            if let photo {
+                ShareLink(item: Image(uiImage: photo), preview: SharePreview("修行纪念卡", image: Image(uiImage: photo)))
+                    .frame(minHeight: 44)
+                Button("保存图片") {
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.creationRequestForAsset(from: photo)
+                    }) { success, _ in
+                        DispatchQueue.main.async { message = success ? "已保存到照片" : "保存失败，请检查照片权限。" }
+                    }
+                }.buttonStyle(StudyButton())
+            }
+            Button("完成", action: finish).frame(minHeight: 44)
+        }
+        .onAppear(perform: render)
+        .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    private var card: some View {
+        let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+        let number = String(PracticeRules.names[tails - 1].dropLast())
+        let date = log.calendar.dateComponents([.year, .month, .day], from: .now)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Text(String(format: "%04d.%02d.%02d", date.year ?? 0, date.month ?? 0, date.day ?? 0))
+                    .font(.caption).tracking(1).foregroundStyle(Ink.color(0x6E645B))
+                Spacer()
+                Seal(top: "\(number)得", bottom: "尾第").frame(width: 64, height: 64)
+                    .accessibilityLabel("得第\(number)尾")
+            }
+            AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament)
+                .frame(width: 194).frame(maxWidth: .infinity)
+            Text("与阿凝静坐\(Int((Double(log.practice.minutes) / 60).rounded()))小时，修得第\(number)尾。")
+                .font(.system(size: 16, weight: .medium))
+            Divider()
+            HStack {
+                Text("凝神").font(.system(size: 16, weight: .bold)).tracking(4)
+                Spacer()
+                Text("和白狐一起静坐自习").font(.caption2).foregroundStyle(Ink.color(0x6E645B))
+            }
+        }
+        .foregroundStyle(Ink.color(0x2A2521))
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(Ink.color(0xF3EDE3), in: RoundedRectangle(cornerRadius: 18))
+        .environment(\.colorScheme, .light)
+    }
+
+    @MainActor private func render() {
+        let renderer = ImageRenderer(content: card.frame(width: 360).environment(\.colorScheme, .light))
+        renderer.scale = 3
+        photo = renderer.uiImage
+    }
+}
