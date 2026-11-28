@@ -1,0 +1,77 @@
+name: Build iPhone IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: simulator (${{ matrix.device }})
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Test on iOS Simulator
+        env:
+          NINGSHEN_SIMULATOR_FAMILY: ${{ matrix.device }}
+        run: |
+          set -o pipefail
+          device_id=$(xcrun simctl list devices available --json | python3 -c 'import json, os, sys; print(next(d["udid"] for r, ds in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if ".iOS-" in r for d in ds if d["name"].startswith(os.environ["NINGSHEN_SIMULATOR_FAMILY"])))')
+          xcodebuild -project NingShen.xcodeproj -scheme NingShen \
+            -destination "platform=iOS Simulator,id=$device_id" \
+            -parallel-testing-enabled NO -resultBundlePath Tests.xcresult test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NingShen-${{ matrix.device }}-Simulator-Tests
+          path: Tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 1
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project NingShen.xcodeproj -scheme NingShen \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package and verify IPA
+        run: |
+          product=build/Build/Products/Release-iphoneos/NingShen.app
+          plist="$product/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          test -x "$product/$executable"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist")" = 16.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")" = iPhoneOS
+          xcrun lipo "$product/$executable" -verify_arch arm64
+          test -f "$product/PlugIns/NingShenWidget.appex/Info.plist"
+          mkdir -p package/Payload
+          ditto "$product" package/Payload/NingShen.app
+          cd package
+          ditto -c -k --keepParent Payload NingShen-iPhone-unsigned.ipa
+          unzip -tq NingShen-iPhone-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NingShen-iPhone
+          path: package/NingShen-iPhone-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 1
