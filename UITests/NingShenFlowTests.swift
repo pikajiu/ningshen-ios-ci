@@ -494,6 +494,7 @@ final class NingShenFlowTests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCTAssertFalse(picker.exists)
             XCTAssertTrue(app.buttons["startFocus"].exists)
+            XCTAssertTrue(app.staticTexts["今天已专注"].exists)
             capture("study-tablet-inline-picker", app)
         } else {
             picker.tap()

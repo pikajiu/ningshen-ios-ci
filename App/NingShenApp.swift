@@ -215,7 +215,7 @@ struct StudyHome: View {
                         tabletStudy(horizontal: geometry.size.width > geometry.size.height)
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
-                            stats
+                            stats(tablet: false)
                             if let exam = currentExam { examCard(exam) }
                             Spacer(minLength: 24)
                             startBlock
@@ -256,13 +256,13 @@ struct StudyHome: View {
                 .frame(maxWidth: horizontal ? 680 : .infinity)
             if horizontal {
                 VStack(spacing: 20) {
-                    stats.studyCard()
+                    tabletStats
                     tabletGoal
                     weekCard
                 }.frame(minWidth: 230, maxWidth: 360)
             } else {
                 HStack(alignment: .top, spacing: 20) {
-                    stats.studyCard()
+                    tabletStats
                     tabletGoal
                 }
                 weekCard
@@ -279,8 +279,8 @@ struct StudyHome: View {
         return VStack(alignment: .leading, spacing: 24) {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(homeDate.formatted(.dateTime.month().day().weekday().locale(Locale(identifier: "zh_CN"))))
-                        .font(.subheadline).foregroundStyle(Ink.muted)
+                    Text(homeDateLabel)
+                        .font(.system(size: 15)).tracking(1).foregroundStyle(Ink.muted)
                     Text("\(greeting)，接着修行吧")
                         .font(.system(size: 34, weight: .bold)).minimumScaleFactor(0.65)
                 }
@@ -337,49 +337,82 @@ struct StudyHome: View {
         let calendar = log.calendar
         let start = calendar.dateInterval(of: .weekOfYear, for: homeDate)?.start ?? homeDate
         let todayIndex = (calendar.component(.weekday, from: homeDate) + 5) % 7
+        let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+        let goalMinutes = prefs.dailyGoal * 60
         let totals = log.dailyMinutes
         let values = (0..<7).map { offset in
             calendar.date(byAdding: .day, value: offset, to: start).map { totals[$0, default: 0] } ?? 0
         }
-        return VStack(alignment: .leading, spacing: 10) {
+        let chartScale = max(60, goalMinutes, Double(values.max() ?? 0))
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("这一周").font(.headline)
+                Text("这一周").font(.system(size: 15, weight: .bold))
                 Spacer()
                 NavigationLink("学习报告 ›") { ReportScreen(log: log) }
-                    .font(.footnote).frame(minHeight: 44)
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                ForEach(values.indices, id: \.self) { index in
-                    VStack {
+            if log.loadFailed {
+                Text("暂时读不到学习记录").font(.system(size: 13)).foregroundStyle(Ink.muted)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(values.indices, id: \.self) { index in
+                        let minutes = values[index]
+                        let height = minutes > 0 ? max(2, 140 * Double(minutes) / chartScale) : 0
                         let color = index == todayIndex ? Ink.text
-                            : values[index] >= Int(prefs.dailyGoal * 60) ? Ink.reportHeat[3] : Ink.reportHeat[1]
-                        RoundedRectangle(cornerRadius: 4).fill(color)
-                            .frame(height: 140 * CGFloat(values[index]) / CGFloat(max(1, values.max() ?? 0)))
-                            .frame(height: 140, alignment: .bottom)
-                        Text(["一", "二", "三", "四", "五", "六", "日"][index]).font(.caption)
+                            : Double(minutes) >= goalMinutes ? Ink.reportHeat[3] : Ink.reportHeat[1]
+                        VStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 8).fill(color)
+                                .frame(maxWidth: 30)
+                                .frame(height: CGFloat(height))
+                            Text(weekdays[index]).font(.system(size: 12))
+                                .foregroundStyle(index == todayIndex ? Ink.text : Ink.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("星期\(weekdays[index])，\(PracticeRules.duration(minutes))")
                     }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("星期\(["一", "二", "三", "四", "五", "六", "日"][index])，\(PracticeRules.duration(values[index]))")
                 }
+                .frame(height: 170, alignment: .bottom)
             }
         }
-        .studyCard()
+        .padding(.horizontal, 30)
+        .padding(.top, 20)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: 28))
     }
 
-    private var stats: some View {
-        let ratio = min(1, Double(log.todayMinutes) / max(1, prefs.dailyGoal * 60))
+    private var homeDateLabel: String {
         let day = log.calendar.dateComponents([.month, .day, .weekday], from: homeDate)
         let weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][(day.weekday ?? 1) - 1]
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("\(day.month ?? 1) 月 \(day.day ?? 1) 日 · \(weekday)")
-                .font(.system(size: 14))
+        return "\(day.month ?? 1) 月 \(day.day ?? 1) 日 · \(weekday)"
+    }
+
+    private var tabletStats: some View {
+        stats(tablet: true)
+            .padding(.horizontal, 30)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: 28))
+    }
+
+    private func stats(tablet: Bool) -> some View {
+        let ratio = min(1, Double(log.todayMinutes) / max(1, prefs.dailyGoal * 60))
+        return VStack(alignment: .leading, spacing: tablet ? 14 : 8) {
+            if !tablet {
+                Text(homeDateLabel).font(.system(size: 14)).foregroundStyle(Ink.muted)
+            }
+            Text(tablet ? "今天已专注" : "今天")
+                .font(.system(size: tablet ? 14 : 15))
                 .foregroundStyle(Ink.muted)
-            Text("今天").font(.system(size: 15)).foregroundStyle(Ink.muted).padding(.top, 12)
+                .padding(.top, tablet ? 0 : 12)
             Text(PracticeRules.duration(log.todayMinutes))
-                .font(.system(size: 40, weight: .medium))
+                .font(.system(size: tablet ? 54 : 40, weight: tablet ? .bold : .medium))
+                .minimumScaleFactor(tablet ? 0.6 : 1).lineLimit(tablet ? 1 : nil)
                 .monospacedDigit()
             GeometryReader { geometry in
-                Capsule().fill(Ink.line).overlay(alignment: .leading) {
+                Capsule().fill(tablet ? Ink.soft : Ink.line).overlay(alignment: .leading) {
                     Capsule().fill(Ink.text).frame(width: geometry.size.width * ratio)
                 }
             }
@@ -606,7 +639,9 @@ struct FocusPicker: View {
                         .onChange(of: newSubject) { if $0.count > 12 { newSubject = String($0.prefix(12)) } }
                         .onSubmit(addSubject)
                     Button(action: addSubject) {
-                        Text("添加").frame(minWidth: 44, minHeight: 44)
+                        Text("添加").padding(.horizontal, 14).frame(minWidth: 44, minHeight: 44)
+                            .foregroundStyle(Ink.paper)
+                            .background(Ink.text, in: Capsule())
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
