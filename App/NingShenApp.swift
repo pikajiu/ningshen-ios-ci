@@ -634,7 +634,8 @@ struct FocusPicker: View {
             if showSubjectField {
                 HStack {
                     TextField("输入新科目", text: $newSubject)
-                        .textFieldStyle(.roundedBorder)
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .background(Ink.card, in: RoundedRectangle(cornerRadius: 10))
                         .submitLabel(.done)
                         .onChange(of: newSubject) { if $0.count > 12 { newSubject = String($0.prefix(12)) } }
                         .onSubmit(addSubject)

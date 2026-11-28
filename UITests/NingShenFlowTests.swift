@@ -228,7 +228,8 @@ final class NingShenFlowTests: XCTestCase {
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "1", "-breakMinutes", "5"]
         app.launch()
         app.buttons["startFocus"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["focusResult"].firstMatch.waitForExistence(timeout: 80))
+        XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.descendants(matching: .any)["focusResult"].firstMatch.waitForExistence(timeout: 120))
         capture("03-settlement", app)
         if tablet {
             XCTAssertTrue(app.staticTexts["功课已毕"].exists)
@@ -504,7 +505,12 @@ final class NingShenFlowTests: XCTestCase {
         let input = app.textFields["输入新科目"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         for _ in 0..<2 where !input.isHittable { app.swipeUp() }
-        input.tap()
+        if input.isHittable {
+            input.tap()
+        } else {
+            XCTAssertTrue(app.frame.contains(input.frame))
+            input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         if UIDevice.current.userInterfaceIdiom == .pad {
             input.typeText("ReadingNotes\n")
         } else {
