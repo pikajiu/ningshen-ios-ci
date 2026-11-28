@@ -43,6 +43,8 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private var orientation = AVCaptureVideoOrientation.portrait
     private var connection: AVCaptureConnection?
     private var attemptedRecovery = false
+    private var watchdog: CameraFrameWatchdog?
+    private var watchdogTimer: DispatchSourceTimer?
 
     override init() {
         super.init()
@@ -66,6 +68,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         queue.async {
             self.runID = id
             self.receive = receive
+            self.stopFrameWatchdog()
             self.resetAssessment()
             self.attemptedRecovery = false
             self.orientation = orientation
@@ -106,12 +109,14 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private func stopCapture() {
         runID = nil
         receive = nil
+        stopFrameWatchdog()
         if session.isRunning || session.isInterrupted { session.stopRunning() }
     }
 
     @objc private func captureInterrupted(_ notification: Notification) {
         queue.async { [weak self] in
             guard let self, self.runID != nil else { return }
+            self.stopFrameWatchdog()
             self.resetAssessment()
             self.publish(.interrupted)
         }
@@ -122,6 +127,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
             guard let self, self.runID != nil, !self.session.isInterrupted else { return }
             self.resetAssessment()
             self.publish(.starting)
+            self.startFrameWatchdog()
         }
     }
 
@@ -129,6 +135,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         let reset = (notification.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
         queue.async { [weak self] in
             guard let self, self.runID != nil else { return }
+            self.stopFrameWatchdog()
             self.resetAssessment()
             if reset && !self.attemptedRecovery {
                 self.attemptedRecovery = true
@@ -156,6 +163,28 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         if !session.isRunning && !session.isInterrupted { session.startRunning() }
         if session.isInterrupted { publish(.interrupted) }
         else if !session.isRunning { publish(Observation(reading: .unavailable, reason: .unavailable)) }
+        else { startFrameWatchdog() }
+    }
+
+    private func startFrameWatchdog() {
+        stopFrameWatchdog()
+        watchdog = CameraFrameWatchdog(startedAt: ProcessInfo.processInfo.systemUptime)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + CameraFrameWatchdog.timeout, repeating: .seconds(1), leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.runID != nil, !self.session.isInterrupted,
+                  self.watchdog?.hasTimedOut(at: ProcessInfo.processInfo.systemUptime) == true else { return }
+            self.publish(Observation(reading: .unavailable, reason: .noFrames))
+            self.stopCapture()
+        }
+        watchdogTimer = timer
+        timer.resume()
+    }
+
+    private func stopFrameWatchdog() {
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+        watchdog = nil
     }
 
     private func configure() -> Bool {
@@ -190,6 +219,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
                        from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
         guard runID != nil, !session.isInterrupted, now - lastFrame >= 0.4 else { return }
+        watchdog?.receiveFrame(at: now)
         lastFrame = now
         attemptedRecovery = false
         let pixels = CMSampleBufferGetImageBuffer(sampleBuffer)

@@ -95,7 +95,8 @@ final class NingShenFlowTests: XCTestCase {
     func testCameraCheckFailuresRemovePreviewAndOfferSettingsOnlyForPermission() {
         for (replay, expectedReason, offersSettings) in [
             ("permission-denied", "相机权限未开启", true),
-            ("camera-unavailable", "前置摄像头无法启动", false)
+            ("camera-unavailable", "前置摄像头无法启动", false),
+            ("camera-no-frames", "摄像头已启动，但未收到画面", false)
         ] {
             let app = launchCameraCheck(replay: replay)
             let start = app.buttons["开始自检"]

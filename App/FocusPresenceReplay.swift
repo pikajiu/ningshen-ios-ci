@@ -15,6 +15,7 @@ struct FocusPresenceReplay {
         case "obscured-after-turn": return Self(scenario: .obscuredAfterTurn)
         case "permission-denied": return Self(scenario: .unavailable(.permission))
         case "camera-unavailable": return Self(scenario: .unavailable(.unavailable))
+        case "camera-no-frames": return Self(scenario: .unavailable(.noFrames))
         default: return nil
         }
     }

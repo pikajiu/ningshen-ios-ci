@@ -9,6 +9,7 @@ SwiftUI 工程，最低支持 iOS 16。适配 iPhone 和 iPad。iOS 旧版的本
 - macOS 上运行 `xcodegen generate`，打开 `NingShen.xcodeproj` 并选择 `NingShen` scheme。
 - GitHub Actions 的 **Build iPhone IPA** 使用公开仓库的标准 macOS 构建机。**NingShen-iPhone** 包含未签名的真机 IPA，**NingShen-iPhone-Simulator-Tests** 和 **NingShen-iPad-Simulator-Tests** 包含各自的测试结果和截图。构建产物保留 1 天。
 - 真机覆盖安装时，沿用原来的签名账号和签名后 Bundle ID。小组件的学习进度共享依赖主应用和小组件签名配置中的同一个 App Group。
+- 验收小组件进度时，检查安装后主应用和小组件都保留 `com.apple.security.application-groups` 权限。当前免费签名的真机安装包缺少该权限，完成学习后的小组件进度同步需用包含该权限的包验证。
 - 正式开放在线反馈时，通过构建配置提供 `NINGSHEN_FEEDBACK_ORIGIN`，值为反馈服务的 HTTPS 源地址。留空时应用显示「在线反馈暂未开放」，与鸿蒙源工程当前的默认配置一致。
 
 ## 验收
@@ -23,6 +24,8 @@ SwiftUI 工程，最低支持 iOS 16。适配 iPhone 和 iPad。iOS 旧版的本
 ### 摄像头真机自检
 
 进入「我的 → 摄像头自检」，点「开始自检」。先确认前置摄像头的实时预览有画面，再在均匀光线下正对镜头约 15 秒。取帧数应增长，人脸数应为 1，当前判定应显示「在座」，姿态基准应建立。画面亮度是采样均值，画面明暗差是同一组采样亮度的标准差。
+
+相机会话运行后如果约 8 秒都没有交付画面，自检会结束并显示「摄像头已启动，但未收到画面」。可以再次点「开始自检」。专注中遇到同一情况时会转为仅计时。
 
 | 操作 | 应看到的变化 |
 | --- | --- |

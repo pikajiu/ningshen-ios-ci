@@ -4,6 +4,18 @@ import Vision
 @testable import NingShen
 
 final class CameraPipelineTests: XCTestCase {
+    func testFrameTimeoutRestartsAfterCameraDeliversAFrame() {
+        let initial = CameraFrameWatchdog(startedAt: 10)
+        XCTAssertFalse(initial.hasTimedOut(at: 17.9))
+        XCTAssertTrue(initial.hasTimedOut(at: 18))
+
+        var watchdog = CameraFrameWatchdog(startedAt: 10)
+        XCTAssertFalse(watchdog.hasTimedOut(at: 17.9))
+        watchdog.receiveFrame(at: 17.9)
+        XCTAssertFalse(watchdog.hasTimedOut(at: 25))
+        XCTAssertTrue(watchdog.hasTimedOut(at: 26))
+    }
+
     private let centered = CameraFrameAssessment.Face(confidence: 0.95,
         bounds: CGRect(x: 0.29, y: 0.29, width: 0.42, height: 0.42), yaw: 12)
 

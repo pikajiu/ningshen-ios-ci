@@ -10,6 +10,7 @@ struct CameraFrameAssessment {
         case interrupted = "摄像头暂时被系统中断"
         case permission = "相机权限未开启"
         case unavailable = "前置摄像头无法启动"
+        case noFrames = "摄像头已启动，但未收到画面"
         case invalidFrame = "无法读取画面亮度"
         case poorLighting = "画面过暗或过亮"
         case processingFailed = "Vision 暂时无法分析画面"
@@ -127,4 +128,15 @@ struct CameraFrameAssessment {
         clearFrames = 0
         referenceLight = nil
     }
+}
+
+struct CameraFrameWatchdog {
+    static let timeout: TimeInterval = 8
+    private var latestActivity: TimeInterval
+
+    init(startedAt: TimeInterval) { latestActivity = startedAt }
+
+    mutating func receiveFrame(at instant: TimeInterval) { latestActivity = instant }
+
+    func hasTimedOut(at instant: TimeInterval) -> Bool { instant - latestActivity >= Self.timeout }
 }
