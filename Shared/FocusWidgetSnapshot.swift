@@ -10,6 +10,7 @@ struct FocusWidgetSnapshot: Codable, Equatable {
     var tails = 1
     var name = "阿凝"
     var date = Date()
+    var studyDay: DateComponents? = nil
 
     static func load(from fileURL: URL? = nil) -> Self {
         guard let url = fileURL ?? Self.url, let data = try? Data(contentsOf: url),
@@ -33,7 +34,10 @@ struct FocusWidgetSnapshot: Codable, Equatable {
     private static var url: URL? { containerURL?.appendingPathComponent(filename) }
 
     func studyTime(on day: Date, calendar: Calendar = .current) -> String {
-        guard calendar.isDate(day, inSameDayAs: date), minutes > 0 else { return "还没开始" }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let recordedDay = studyDay.flatMap { gregorian.date(from: $0) } ?? date
+        guard calendar.isDate(day, inSameDayAs: recordedDay), minutes > 0 else { return "还没开始" }
         let hours = minutes / 60
         let remainder = minutes % 60
         if hours == 0 { return "\(remainder)分" }

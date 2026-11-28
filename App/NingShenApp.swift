@@ -52,6 +52,7 @@ struct StudyHome: View {
     @State private var showPicker = false
     @State private var showFoxBook = false
     @State private var pendingWidgetFocus = false
+    @State private var homeDate = Date()
     @State private var detailPages: [Tab: Set<UUID>] = [:]
     @State private var status: String?
     private var prefs = AppPreferences()
@@ -66,7 +67,7 @@ struct StudyHome: View {
                     ZStack {
                         layer(.study) { study }
                         layer(.practice) {
-                            PracticeScreen(log: log)
+                            PracticeScreen(log: log, now: homeDate)
                                 .navigationDestination(isPresented: $showFoxBook) { FoxBookScreen(log: log) }
                         }
                         layer(.me) { SettingsScreen(log: log) }
@@ -79,9 +80,9 @@ struct StudyHome: View {
         .background(Ink.paper.ignoresSafeArea())
         .tint(Ink.text)
         .foregroundStyle(Ink.text)
-        .sheet(isPresented: $showPicker) {
+        .sheet(isPresented: $showPicker, onDismiss: consumePendingWidgetFocus) {
             FocusPicker()
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.fraction(0.9)])
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $plan) {
@@ -96,11 +97,15 @@ struct StudyHome: View {
         }
         .onAppear(perform: refresh)
         .onChange(of: scenePhase) { if $0 == .active { refresh() } }
-        .onOpenURL { url in
-            guard url == FocusWidgetSnapshot.launchURL else { return }
-            tab = .study
-            if !prefs.onboarded { pendingWidgetFocus = true }
-            else if plan == nil { beginFocus() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            refresh()
+        }
+        .onOpenURL(perform: handleWidgetURL)
+        .onChange(of: prefs.onboarded) { onboarded in
+            if !onboarded {
+                showFoxBook = false
+                tab = .study
+            }
         }
         .onChange(of: log.todayMinutes) { _ in syncWidget() }
         .onChange(of: log.practice.minutes) { _ in syncWidget() }
@@ -111,8 +116,15 @@ struct StudyHome: View {
         } message: { Text(status ?? "") }
     }
 
+    private func handleWidgetURL(_ url: URL) {
+        guard url == FocusWidgetSnapshot.launchURL, plan == nil, !pendingWidgetFocus else { return }
+        pendingWidgetFocus = true
+        if showPicker { showPicker = false }
+        else { consumePendingWidgetFocus() }
+    }
+
     private func consumePendingWidgetFocus() {
-        guard pendingWidgetFocus && prefs.onboarded else { return }
+        guard pendingWidgetFocus, prefs.onboarded, !showPicker else { return }
         pendingWidgetFocus = false
         if plan == nil { beginFocus() }
     }
@@ -209,7 +221,8 @@ struct StudyHome: View {
     }
 
     private var currentExam: Date? {
-        guard let exam = prefs.examDate, log.calendar.startOfDay(for: exam) >= log.calendar.startOfDay(for: Date()) else { return nil }
+        guard let exam = prefs.examDate,
+              log.calendar.startOfDay(for: exam) >= log.calendar.startOfDay(for: homeDate) else { return nil }
         return exam
     }
 
@@ -220,13 +233,41 @@ struct StudyHome: View {
     }
 
     private func tabletStudy(horizontal: Bool) -> some View {
-        let layout = horizontal ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+        let layout = horizontal ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
-        let hour = log.calendar.component(.hour, from: Date())
+        return layout {
+            tabletFocusPanel(horizontal: horizontal)
+                .frame(maxWidth: horizontal ? 680 : .infinity)
+            if horizontal {
+                VStack(spacing: 20) {
+                    stats.studyCard()
+                    tabletGoal
+                    weekCard
+                }.frame(minWidth: 230, maxWidth: 360)
+            } else {
+                HStack(alignment: .top, spacing: 20) {
+                    stats.studyCard()
+                    tabletGoal
+                }
+                weekCard
+            }
+        }
+        .frame(maxWidth: 1080)
+    }
+
+    private func tabletFocusPanel(horizontal: Bool) -> some View {
+        let hour = log.calendar.component(.hour, from: homeDate)
         let greeting = hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好"
+        let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+        let foxSize: CGFloat = horizontal ? 254 : 272
         return VStack(alignment: .leading, spacing: 24) {
             HStack {
-                Text("\(greeting)，接着修行吧").font(.system(size: 34, weight: .bold))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(homeDate.formatted(.dateTime.month().day().weekday().locale(Locale(identifier: "zh_CN"))))
+                        .font(.subheadline).foregroundStyle(Ink.muted)
+                    Text("\(greeting)，接着修行吧")
+                        .font(.system(size: 34, weight: .bold)).minimumScaleFactor(0.65)
+                }
                 Spacer()
                 Button { prefs.noise = prefs.noise.next } label: {
                     Label(prefs.noise == .off ? "白噪音：关" : prefs.noise.title, systemImage: "waveform")
@@ -235,26 +276,54 @@ struct StudyHome: View {
                 }
                 .buttonStyle(.plain)
             }
-            layout {
+            Button { tab = .practice } label: {
                 VStack(spacing: 14) {
-                    stats.studyCard()
-                    if let exam = currentExam { examCard(exam) }
-                    openFox
+                    ZStack {
+                        Circle().fill(Ink.paper).overlay(Circle().strokeBorder(Ink.line))
+                        AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament,
+                                 dimmed: log.practice.dimmed, breathing: true).frame(width: foxSize)
+                    }
+                    .frame(width: foxSize + 28, height: foxSize + 28)
+                    Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])　\(nextTailLabel(tails))")
+                        .font(.subheadline).foregroundStyle(Ink.muted)
                 }
-                VStack(spacing: 14) {
-                    startBlock.padding(.vertical, 26).studyCard()
-                    weekCard
-                }
+                .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看阿凝的修行进度")
+            FocusPicker(start: beginFocus, roundStart: horizontal)
         }
-        .frame(maxWidth: 1040)
+        .padding(24)
+        .background(Ink.soft, in: RoundedRectangle(cornerRadius: 32))
+    }
+
+    @ViewBuilder private var tabletGoal: some View {
+        if let exam = currentExam {
+            examCard(exam)
+        } else {
+            let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(prefs.examName.isEmpty ? "长期修行，慢慢来" : "考试已结束，接着修行吧")
+                    .font(.headline)
+                HStack(spacing: 5) {
+                    ForEach(1...9, id: \.self) { tail in
+                        Capsule().fill(tail <= tails ? Ink.text : Ink.line).frame(height: 6)
+                    }
+                }
+                .accessibilityHidden(true)
+                Text(nextTailLabel(tails)).font(.footnote).foregroundStyle(Ink.muted)
+            }
+            .studyCard()
+        }
     }
 
     private var weekCard: some View {
-        let start = log.calendar.dateInterval(of: .weekOfYear, for: Date())?.start ?? Date()
+        let calendar = log.calendar
+        let start = calendar.dateInterval(of: .weekOfYear, for: homeDate)?.start ?? homeDate
+        let todayIndex = (calendar.component(.weekday, from: homeDate) + 5) % 7
         let totals = log.dailyMinutes
         let values = (0..<7).map { offset in
-            log.calendar.date(byAdding: .day, value: offset, to: start).map { totals[$0, default: 0] } ?? 0
+            calendar.date(byAdding: .day, value: offset, to: start).map { totals[$0, default: 0] } ?? 0
         }
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -266,8 +335,11 @@ struct StudyHome: View {
             HStack(alignment: .bottom, spacing: 8) {
                 ForEach(values.indices, id: \.self) { index in
                     VStack {
-                        RoundedRectangle(cornerRadius: 3).fill(values[index] == 0 ? Ink.soft : Ink.gold)
-                            .frame(height: max(4, 70 * CGFloat(values[index]) / CGFloat(max(1, values.max() ?? 0))))
+                        let color = index == todayIndex ? Ink.text
+                            : values[index] >= Int(prefs.dailyGoal * 60) ? Ink.reportHeat[3] : Ink.reportHeat[1]
+                        RoundedRectangle(cornerRadius: 4).fill(color)
+                            .frame(height: 140 * CGFloat(values[index]) / CGFloat(max(1, values.max() ?? 0)))
+                            .frame(height: 140, alignment: .bottom)
                         Text(["一", "二", "三", "四", "五", "六", "日"][index]).font(.caption)
                     }
                     .frame(maxWidth: .infinity)
@@ -280,7 +352,7 @@ struct StudyHome: View {
 
     private var stats: some View {
         let ratio = min(1, Double(log.todayMinutes) / max(1, prefs.dailyGoal * 60))
-        let day = log.calendar.dateComponents([.month, .day, .weekday], from: Date())
+        let day = log.calendar.dateComponents([.month, .day, .weekday], from: homeDate)
         let weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][(day.weekday ?? 1) - 1]
         return VStack(alignment: .leading, spacing: 8) {
             Text("\(day.month ?? 1) 月 \(day.day ?? 1) 日 · \(weekday)")
@@ -308,7 +380,7 @@ struct StudyHome: View {
     }
 
     private func examCard(_ exam: Date) -> some View {
-        let today = log.calendar.startOfDay(for: Date())
+        let today = log.calendar.startOfDay(for: homeDate)
         let days = log.calendar.dateComponents([.day], from: today, to: log.calendar.startOfDay(for: exam)).day ?? 0
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
         return VStack(alignment: .leading, spacing: 10) {
@@ -365,14 +437,12 @@ struct StudyHome: View {
 
     private var foxCard: some View {
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
-        let thresholds = PracticeRules.thresholds(prefs.goalHours)
-        let next = tails < 9 ? max(0, Int((thresholds[tails] * 60).rounded()) - log.practice.minutes) : 0
         return HStack(spacing: 10) {
             AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament,
                      dimmed: log.practice.dimmed, breathing: true).frame(width: 60)
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])").fontWeight(.medium)
-                    Text(tails == 9 ? "已修满九尾" : "离第\(PracticeRules.names[tails])还差 \(PracticeRules.duration(next))")
+                Text(nextTailLabel(tails))
                     .font(.footnote).foregroundStyle(Ink.muted)
             }
             Spacer()
@@ -383,9 +453,20 @@ struct StudyHome: View {
         .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
     }
 
+    private func nextTailLabel(_ tails: Int) -> String {
+        guard tails < 9 else { return "已修满九尾" }
+        let threshold = PracticeRules.thresholds(prefs.goalHours)[tails]
+        let next = max(0, Int((threshold * 60).rounded()) - log.practice.minutes)
+        return "离第\(PracticeRules.names[tails])还差 \(PracticeRules.duration(next))"
+    }
+
     private func refresh() {
-        do { try log.checkDecay(goalHours: prefs.goalHours) }
-        catch { status = "暂时读不到学习记录。" }
+        homeDate = .now
+        prefs.migrateExamDate()
+        do {
+            try log.refundStudiedLeave(through: homeDate)
+            try log.checkDecay(goalHours: prefs.goalHours, now: homeDate)
+        } catch { status = "暂时读不到学习记录。" }
         syncWidget()
     }
 
@@ -395,8 +476,10 @@ struct StudyHome: View {
 
     private func syncWidget() {
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+        let calendar = log.calendar
+        let today = calendar.startOfDay(for: .now)
         let snapshot = FocusWidgetSnapshot(minutes: log.todayMinutes, tails: tails, name: prefs.foxName,
-                                           date: log.calendar.startOfDay(for: Date()))
+                                           date: today, studyDay: calendar.dateComponents([.year, .month, .day], from: today))
         if snapshot.publish() { WidgetCenter.shared.reloadTimelines(ofKind: FocusWidgetSnapshot.kind) }
     }
 }
@@ -411,6 +494,8 @@ private struct SubjectLabel: LabelStyle {
 }
 
 struct FocusPicker: View {
+    var start: (() -> Void)? = nil
+    var roundStart = false
     @Environment(\.dismiss) private var dismiss
     @State private var showSubjectField = false
     @State private var showCustom = false
@@ -421,67 +506,32 @@ struct FocusPicker: View {
     private let durations = [25, 45, 60]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("学什么").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 71), spacing: 8)], alignment: .leading) {
-                    ForEach(prefs.subjects, id: \.self) { title in
-                        choice(title, selected: prefs.subject == title) { prefs.subject = title }
-                            .contextMenu {
-                                Button("删除科目", role: .destructive) {
-                                    if prefs.subjects.count > 1 { subjectToDelete = title }
-                                    else { showMinimumSubjectNotice = true }
-                                }
-                            }
-                            .accessibilityIdentifier("subject-\(title)")
-                    }
-                    choice("+ 新科目", selected: false) { showSubjectField = true }
+        Group {
+            if let start {
+                let layout = roundStart ? AnyLayout(HStackLayout(spacing: 20))
+                    : AnyLayout(VStackLayout(spacing: 16))
+                layout {
+                    fields
+                    inlineStart(start)
                 }
-                if showSubjectField {
-                    HStack {
-                        TextField("输入新科目", text: $newSubject)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(addSubject)
-                        Button("添加", action: addSubject).frame(minHeight: 44)
+                .padding(20)
+                .background(Ink.paper, in: RoundedRectangle(cornerRadius: 28))
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        fields
+                        Text(prefs.breakMinutes > 0 ? "每次专注后可以休息 \(prefs.breakMinutes) 分钟，可在「我的」里修改" : "专注后不安排休息，可在「我的」里修改")
+                            .font(.footnote).foregroundStyle(Ink.muted)
+                        Button { dismiss() } label: {
+                            Text("好了").frame(minHeight: 56)
+                        }.buttonStyle(StudyButton())
                     }
+                    .padding(24)
                 }
-                Text("学多久").font(.headline)
-                HStack(spacing: 10) {
-                    ForEach(durations, id: \.self) { value in
-                        durationTile("\(value)", detail: "分钟", selected: prefs.minutes == value) {
-                            prefs.minutes = value
-                            showCustom = false
-                        }
-                    }
-                }
-                HStack(spacing: 10) {
-                    durationTile("自定义", detail: "\(prefs.customMinutes) 分钟", selected: prefs.minutes != 0 && !durations.contains(prefs.minutes)) {
-                        prefs.minutes = prefs.customMinutes
-                        showCustom = true
-                    }
-                    durationTile("不限时", detail: "正计时", selected: prefs.minutes == 0) {
-                        prefs.minutes = 0
-                        showCustom = false
-                    }
-                }
-                if showCustom {
-                    Slider(value: Binding(get: { Double(prefs.customMinutes) }, set: {
-                        prefs.customMinutes = Int($0)
-                        prefs.minutes = Int($0)
-                    }), in: 10...120, step: 5)
-                    .tint(Ink.text)
-                    .accessibilityLabel("自定义时长")
-                    .accessibilityValue("\(prefs.customMinutes) 分钟")
-                    .accessibilityIdentifier("customFocusDuration")
-                }
-                Text(prefs.breakMinutes > 0 ? "每次专注后可以休息 \(prefs.breakMinutes) 分钟，可在「我的」里修改" : "专注结束后直接回到学习")
-                    .font(.footnote).foregroundStyle(Ink.muted)
-                Button("好了") { dismiss() }
-                    .buttonStyle(StudyButton())
+                .scrollIndicators(.hidden)
+                .background(Ink.paper.ignoresSafeArea())
             }
-            .padding(24)
         }
-        .background(Ink.paper.ignoresSafeArea())
         .foregroundStyle(Ink.text)
         .alert("删除科目？", isPresented: Binding(get: { subjectToDelete != nil }, set: { if !$0 { subjectToDelete = nil } }),
                presenting: subjectToDelete) { name in
@@ -493,6 +543,106 @@ struct FocusPicker: View {
         }
     }
 
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("学什么").font(.headline)
+            FocusChoiceLayout(spacing: 8) {
+                ForEach(prefs.subjects, id: \.self) { title in
+                    choice(title, selected: prefs.subject == title, adding: false) { prefs.subject = title }
+                        .contextMenu {
+                            Button("删除科目", role: .destructive) {
+                                if prefs.subjects.count > 1 { subjectToDelete = title }
+                                else { showMinimumSubjectNotice = true }
+                            }
+                        }
+                        .accessibilityIdentifier("subject-\(title)")
+                }
+                choice("+ 新科目", selected: false, adding: true) {
+                    showSubjectField = start == nil || !showSubjectField
+                }
+            }
+            if showSubjectField {
+                HStack {
+                    TextField("输入新科目", text: $newSubject)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: newSubject) { if $0.count > 12 { newSubject = String($0.prefix(12)) } }
+                        .onSubmit(addSubject)
+                    Button("添加", action: addSubject).frame(minHeight: 44)
+                }
+            }
+            Text("学多久").font(.headline)
+            if start != nil {
+                FocusChoiceLayout(spacing: 10) {
+                    presetDurations
+                    customDuration
+                    unlimitedDuration
+                }
+            } else {
+                HStack(spacing: 10) { presetDurations }
+                HStack(spacing: 10) {
+                    customDuration
+                    unlimitedDuration
+                }
+            }
+            if showCustom {
+                Slider(value: Binding(get: { Double(prefs.customMinutes) }, set: {
+                    prefs.customMinutes = Int($0)
+                    prefs.minutes = Int($0)
+                }), in: 10...120, step: 5)
+                .tint(Ink.text)
+                .accessibilityLabel("自定义时长")
+                .accessibilityValue("\(prefs.customMinutes) 分钟")
+                .accessibilityIdentifier("customFocusDuration")
+            }
+        }
+    }
+
+    private var presetDurations: some View {
+        ForEach(durations, id: \.self) { value in
+            durationTile("\(value)", detail: "分钟", inlineTitle: "\(value) 分", selected: prefs.minutes == value) {
+                prefs.minutes = value
+                showCustom = false
+            }
+        }
+    }
+
+    private var customDuration: some View {
+        durationTile("自定义", detail: "\(prefs.customMinutes) 分钟", inlineTitle: "自定义 \(prefs.customMinutes)",
+                     selected: prefs.minutes != 0 && !durations.contains(prefs.minutes)) {
+            prefs.minutes = prefs.customMinutes
+            showCustom = start == nil || !showCustom
+        }
+    }
+
+    private var unlimitedDuration: some View {
+        durationTile("不限时", detail: "正计时", inlineTitle: "不限时", selected: prefs.minutes == 0) {
+            prefs.minutes = 0
+            showCustom = false
+        }
+    }
+
+    private func inlineStart(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if roundStart {
+                VStack(spacing: 4) {
+                    Text("开始").font(.system(size: 30, weight: .bold)).tracking(6)
+                    Text(prefs.minutes == 0 ? "正计时" : "\(prefs.minutes) 分钟").font(.footnote).opacity(0.72)
+                }
+                .frame(width: 140, height: 140)
+                .background(Ink.text, in: Circle())
+            } else {
+                Text(prefs.minutes == 0 ? "开始 · 不限时" : "开始 · \(prefs.minutes) 分钟")
+                    .font(.title2)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .background(Ink.text, in: Capsule())
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Ink.paper)
+        .accessibilityLabel("开始专注")
+        .accessibilityIdentifier("startFocus")
+    }
+
     private func addSubject() {
         guard !newSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         prefs.addSubject(newSubject)
@@ -500,32 +650,86 @@ struct FocusPicker: View {
         showSubjectField = false
     }
 
-    private func durationTile(_ title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func durationTile(_ title: String, detail: String, inlineTitle: String, selected: Bool,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Text(title).font(.system(size: 20))
-                Text(detail).font(.caption)
+            if start != nil {
+                Text(inlineTitle)
+                    .font(.subheadline)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(selected ? Ink.paper : Ink.text)
+                    .background(selected ? Ink.text : Ink.card, in: Capsule())
+                    .overlay(Capsule().strokeBorder(selected ? Color.clear : Ink.line))
+            } else {
+                VStack(spacing: 4) {
+                    Text(title).font(.system(size: 20))
+                    Text(detail).font(.caption)
+                }
+                .frame(maxWidth: .infinity, minHeight: 64)
+                .foregroundStyle(selected ? Ink.paper : Ink.text)
+                .background(selected ? Ink.text : Ink.card, in: RoundedRectangle(cornerRadius: 18))
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .foregroundStyle(selected ? Ink.paper : Ink.text)
-            .background(selected ? Ink.text : Ink.card, in: RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title) \(detail)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, selected: Bool, adding: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14))
-                .padding(.horizontal, 7)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(selected ? Ink.paper : Ink.text)
-                .background(selected ? Ink.text : Ink.soft, in: Capsule())
+                .padding(.horizontal, adding ? 16 : 20)
+                .frame(minHeight: 44)
+                .foregroundStyle(selected ? Ink.paper : adding ? Ink.muted : Ink.text)
+                .background(selected ? Ink.text : Ink.card, in: Capsule())
+                .overlay {
+                    if start != nil && !selected {
+                        Capsule().strokeBorder(Ink.line, style: StrokeStyle(dash: adding ? [5, 4] : []))
+                    }
+                }
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct FocusChoiceLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrangement(for: subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrangement(for: subviews, width: bounds.width).frames
+        for (view, frame) in zip(subviews, frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrangement(for subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        var nextX: CGFloat = 0
+        var rowY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var occupiedWidth: CGFloat = 0
+        for view in subviews {
+            let ideal = view.sizeThatFits(.unspecified)
+            let size = ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if nextX > 0 && nextX + size.width > width {
+                nextX = 0
+                rowY += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: nextX, y: rowY), size: size))
+            occupiedWidth = max(occupiedWidth, nextX + size.width)
+            nextX += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (CGSize(width: width.isFinite ? width : occupiedWidth, height: rowY + rowHeight), frames)
     }
 }
 

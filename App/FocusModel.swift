@@ -9,8 +9,14 @@ struct StudyRecord: Codable, Identifiable {
     let reminders: Int
     var switches: Int? = nil
     var distractionSeconds: Int? = nil
+    var studyDay: DateComponents? = nil
 
     var minutes: Int { seconds / 60 }
+
+    func day(in calendar: Calendar) -> Date {
+        let date = studyDay.flatMap { calendar.date(from: $0) } ?? completedAt
+        return calendar.startOfDay(for: date)
+    }
 
     static func duration(_ seconds: Int) -> String {
         seconds < 60 ? "\(seconds) 秒" : "\(seconds / 60) 分 \(seconds % 60) 秒"
@@ -28,22 +34,26 @@ final class StudyLog: ObservableObject {
     private struct Snapshot: Codable {
         var records: [StudyRecord] = []
         var practice = PracticeProgress()
+        var timeZoneIdentifier: String?
     }
 
     @Published private var snapshot = Snapshot()
     private let url: URL
+    private let fixedTimeZone: TimeZone?
     private(set) var loadFailed = false
 
     var records: [StudyRecord] { snapshot.records }
-    var practice: PracticeProgress { snapshot.practice }
+    var practice: PracticeProgress { editableSnapshot().practice }
     var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.firstWeekday = 2
+        calendar.timeZone = fixedTimeZone ?? .current
         return calendar
     }
 
-    init(url: URL = URL.applicationSupportDirectory.appending(path: "study-log.json")) {
+    init(url: URL = URL.applicationSupportDirectory.appending(path: "study-log.json"), timeZone: TimeZone? = nil) {
         self.url = url
+        fixedTimeZone = timeZone
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         do {
             let data = try Data(contentsOf: url)
@@ -56,14 +66,39 @@ final class StudyLog: ObservableObject {
         } catch {
             loadFailed = true
         }
+        if !loadFailed && (snapshot.timeZoneIdentifier == nil || records.contains { $0.studyDay == nil }) {
+            let originalCalendar = calendarWithStoredTimeZone
+            var migrated = editableSnapshot()
+            for index in migrated.records.indices where migrated.records[index].studyDay == nil {
+                migrated.records[index].studyDay = originalCalendar.dateComponents([.year, .month, .day],
+                                                                                   from: migrated.records[index].completedAt)
+            }
+            snapshot = migrated
+            try? persist(migrated)
+        }
     }
 
     var dailyMinutes: [Date: Int] { totals(for: records) }
     var totalMinutes: Int { records.reduce(0) { $0 + $1.minutes } }
     var todayMinutes: Int { dailyMinutes[calendar.startOfDay(for: Date()), default: 0] }
-    var todaySessionCount: Int { records.filter { calendar.isDateInToday($0.completedAt) }.count }
+    var todaySessionCount: Int {
+        let today = calendar.startOfDay(for: .now)
+        return records.reduce(0) { $0 + ($1.day(in: calendar) == today ? 1 : 0) }
+    }
     var streak: Int { PracticeRules.streak(on: Date(), dailyMinutes: dailyMinutes, leave: practice.leave, calendar: calendar) }
     var availableLeave: Int { max(0, min(7, totalMinutes / 600 - practice.leave.count)) }
+
+    func unlockedTails(goalHours: Double) -> Int {
+        let current = PracticeRules.tails(hours: Double(practice.minutes) / 60, goal: goalHours)
+        return max(current, practice.chapters.map(\.tails).max() ?? 1)
+    }
+
+    func studyDays(through date: Date = .now) -> Int {
+        let lastDay = calendar.startOfDay(for: date)
+        return dailyMinutes.reduce(into: 0) { count, day in
+            if day.key <= lastDay && day.value >= 5 { count += 1 }
+        }
+    }
 
     func examPace(goalHours: Double, days: Int) -> String {
         let remaining = max(0, goalHours * 60 - Double(practice.minutes))
@@ -82,32 +117,41 @@ final class StudyLog: ObservableObject {
     }
 
     private func totals(for records: [StudyRecord]) -> [Date: Int] {
-        records.reduce(into: [:]) { totals, record in
-            totals[calendar.startOfDay(for: record.completedAt), default: 0] += record.minutes
+        let calendar = self.calendar
+        return records.reduce(into: [:]) { totals, record in
+            totals[record.day(in: calendar), default: 0] += record.minutes
         }
     }
 
     @discardableResult
     func save(_ record: StudyRecord, dailyGoal: Double = 4, goalHours: Double = 500) throws -> FocusSettlement {
         guard !records.contains(where: { $0.id == record.id }) else { return FocusSettlement() }
-        var updated = snapshot
+        var updated = editableSnapshot()
+        var record = record
+        let calendar = self.calendar
+        if record.studyDay == nil {
+            record.studyDay = calendar.dateComponents([.year, .month, .day], from: record.completedAt)
+        }
         var summary = FocusSettlement()
-        let day = calendar.startOfDay(for: record.completedAt)
+        let day = record.day(in: calendar)
         let before = dailyMinutes
-        summary.tailsBefore = PracticeRules.tails(hours: Double(practice.minutes) / 60, goal: goalHours)
-        let reachedGoal = Double(before[day, default: 0] + record.minutes) >= dailyGoal * 60
+        let practiceBefore = updated.practice
+        summary.tailsBefore = PracticeRules.tails(hours: Double(practiceBefore.minutes) / 60, goal: goalHours)
+        var after = before
+        after[day, default: 0] += record.minutes
+        let dailyTotal = after[day, default: 0]
+        let reachedGoal = Double(dailyTotal) >= dailyGoal * 60
         summary.reachedGoal = reachedGoal
-        let priorStreak = PracticeRules.streak(on: day, dailyMinutes: before, leave: practice.leave, calendar: calendar)
+        let priorStreak = PracticeRules.streak(on: day, dailyMinutes: before, leave: practiceBefore.leave, calendar: calendar)
         summary.gain = PracticeRules.gain(minutes: record.minutes, goalReached: reachedGoal, streak: priorStreak)
+        summary.streakDays = PracticeRules.streak(on: day, dailyMinutes: after, leave: practiceBefore.leave, calendar: calendar)
         updated.records.insert(record, at: 0)
         if summary.gain > 0 {
-            let streak = PracticeRules.streak(on: day, dailyMinutes: totals(for: updated.records),
-                                              leave: practice.leave, calendar: calendar)
-            if reachedGoal && practice.goalRewardDay != day {
+            if reachedGoal && practiceBefore.goalRewardDay != day {
                 summary.goalStones = 10
                 updated.practice.goalRewardDay = day
             }
-            if streak >= 2 && practice.streakRewardDay != day {
+            if summary.streakDays >= 2 && practiceBefore.streakRewardDay != day {
                 summary.streakStones = 5
                 updated.practice.streakRewardDay = day
             }
@@ -116,10 +160,8 @@ final class StudyLog: ObservableObject {
             updated.practice.stones += summary.stones
         }
         summary.tailsAfter = PracticeRules.tails(hours: Double(updated.practice.minutes) / 60, goal: goalHours)
-        if before[day, default: 0] + record.minutes >= 5 {
-            updated.practice.leave.remove(day)
-            updated.practice.dimmed = false
-        }
+        if dailyTotal >= 5 { updated.practice.leave.remove(day) }
+        updated.practice.dimmed = false
         try persist(updated)
         return summary
     }
@@ -127,7 +169,7 @@ final class StudyLog: ObservableObject {
     func plannedLeave(start: Date, days: Int, now: Date = Date()) -> [Date] {
         let today = calendar.startOfDay(for: now)
         var day = calendar.startOfDay(for: start)
-        guard days > 0, days <= availableLeave,
+        guard (1...7).contains(days),
               day == today || day == calendar.date(byAdding: .day, value: 1, to: today) else { return [] }
         var result: [Date] = []
         while result.count < days {
@@ -139,17 +181,34 @@ final class StudyLog: ObservableObject {
     }
 
     func requestLeave(start: Date, days: Int, now: Date = Date()) throws -> Bool {
+        guard days <= availableLeave else { return false }
         let dates = plannedLeave(start: start, days: days, now: now)
         guard !dates.isEmpty else { return false }
-        var updated = snapshot
+        var updated = editableSnapshot()
         updated.practice.leave.formUnion(dates)
+        updated.practice.leave.subtract(refundableLeave(updated.practice.leave, through: now))
         try persist(updated)
         return true
     }
 
+    func refundStudiedLeave(through date: Date = .now) throws {
+        var updated = editableSnapshot()
+        let refunded = refundableLeave(updated.practice.leave, through: date)
+        guard !refunded.isEmpty else { return }
+        updated.practice.leave.subtract(refunded)
+        try persist(updated)
+    }
+
+    private func refundableLeave(_ leave: Set<Date>, through date: Date) -> Set<Date> {
+        guard !leave.isEmpty else { return [] }
+        let today = calendar.startOfDay(for: date)
+        let totals = dailyMinutes
+        return leave.filter { $0 <= today && totals[$0, default: 0] >= 5 }
+    }
+
     func cancelLeave(_ day: Date, now: Date = Date()) throws {
         guard day > calendar.startOfDay(for: now), practice.leave.contains(day) else { return }
-        var updated = snapshot
+        var updated = editableSnapshot()
         updated.practice.leave.remove(day)
         try persist(updated)
     }
@@ -164,7 +223,7 @@ final class StudyLog: ObservableObject {
         let dimmed = idle >= 3
         let previousLoss = practice.decayAnchor == last ? practice.tailsLost : 0
         guard practice.decayAnchor != last || dimmed != practice.dimmed || loss > previousLoss else { return }
-        var updated = snapshot
+        var updated = editableSnapshot()
         updated.practice.decayAnchor = last
         updated.practice.dimmed = dimmed
         updated.practice.tailsLost = max(previousLoss, loss)
@@ -178,7 +237,7 @@ final class StudyLog: ObservableObject {
 
     func purchase(_ key: String, cost: Int) throws -> Bool {
         guard cost >= 0, cost <= practice.stones, !practice.owned.contains(key) else { return false }
-        var updated = snapshot
+        var updated = editableSnapshot()
         updated.practice.stones -= cost
         updated.practice.owned.insert(key)
         try persist(updated)
@@ -186,13 +245,16 @@ final class StudyLog: ObservableObject {
     }
 
     func archive(name: String, goal: String, goalHours: Double, now: Date = Date()) throws {
-        var updated = snapshot
-        let hours = Double(practice.minutes) / 60
+        var updated = editableSnapshot()
+        let hours = Double(updated.practice.minutes) / 60
+        let today = PracticeRules.dayKey(for: now, calendar: calendar)
         updated.practice.chapters.insert(FoxChapter(name: name, goal: goal,
             tails: PracticeRules.tails(hours: hours, goal: goalHours), hours: hours,
-            startedAt: practice.startedAt, endedAt: now), at: 0)
+            startedAt: updated.practice.startedAt, endedAt: now,
+            goalHours: goalHours, startDay: updated.practice.startedDay, endDay: today), at: 0)
         updated.practice.minutes = 0
         updated.practice.startedAt = now
+        updated.practice.startedDay = today
         updated.practice.decayAnchor = nil
         updated.practice.tailsLost = 0
         updated.practice.dimmed = false
@@ -200,8 +262,43 @@ final class StudyLog: ObservableObject {
     }
 
     func clear() throws {
-        try persist(Snapshot(), replacingCorruptFile: true)
+        try persist(Snapshot(timeZoneIdentifier: calendar.timeZone.identifier), replacingCorruptFile: true)
         loadFailed = false
+    }
+
+    func setPracticeStart(on date: Date) throws {
+        var updated = editableSnapshot()
+        updated.practice.startedAt = date
+        updated.practice.startedDay = PracticeRules.dayKey(for: date, calendar: calendar)
+        try persist(updated)
+    }
+
+    private var calendarWithStoredTimeZone: Calendar {
+        var original = calendar
+        if let stored = snapshot.timeZoneIdentifier, let zone = TimeZone(identifier: stored) {
+            original.timeZone = zone
+        }
+        return original
+    }
+
+    // Practice dates represent calendar days. Recreate their local midnight when the system time zone changes.
+    private func editableSnapshot() -> Snapshot {
+        var updated = snapshot
+        let calendar = self.calendar
+        updated.timeZoneIdentifier = calendar.timeZone.identifier
+        let original = calendarWithStoredTimeZone
+        if updated.practice.startedDay == nil {
+            updated.practice.startedDay = PracticeRules.dayKey(for: updated.practice.startedAt, calendar: original)
+        }
+        guard original.timeZone != calendar.timeZone else { return updated }
+        func localMidnight(_ date: Date) -> Date {
+            calendar.date(from: original.dateComponents([.year, .month, .day], from: date)) ?? date
+        }
+        updated.practice.leave = Set(updated.practice.leave.map(localMidnight))
+        updated.practice.goalRewardDay = updated.practice.goalRewardDay.map(localMidnight)
+        updated.practice.streakRewardDay = updated.practice.streakRewardDay.map(localMidnight)
+        updated.practice.decayAnchor = updated.practice.decayAnchor.map(localMidnight)
+        return updated
     }
 
     private func persist(_ updated: Snapshot, replacingCorruptFile: Bool = false) throws {

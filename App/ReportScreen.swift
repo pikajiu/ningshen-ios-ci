@@ -1,6 +1,11 @@
 import SwiftUI
+import UIKit
 
 enum ReportRules {
+    static func streak(_ totals: [Date: Int], today: Date, calendar: Calendar) -> Int {
+        PracticeRules.streak(on: today, dailyMinutes: totals, leave: [], calendar: calendar)
+    }
+
     static func weekComparison(_ totals: [Date: Int], today: Date, calendar: Calendar) -> (current: Int, prior: Int) {
         guard let week = calendar.dateInterval(of: .weekOfYear, for: today),
               let lastStart = calendar.date(byAdding: .day, value: -7, to: week.start),
@@ -29,53 +34,193 @@ struct ReportScreen: View {
         var id: Self { self }
     }
 
+    private struct SubjectTotal: Identifiable {
+        let name: String
+        let minutes: Int
+        var id: String { name }
+    }
+
     @ObservedObject var log: StudyLog
-    @Environment(\.horizontalSizeClass) private var horizontalSize
     @State private var period = Period.day
-    @State private var month = Date()
-    @State private var selectedDay: Date? = Date()
+    @State private var today = Date()
+    @State private var monthOffset = 0
+    @State private var selectedDay: Date?
     private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
     private var calendar: Calendar { log.calendar }
 
     var body: some View {
         let selection = currentInterval
-        let records = log.records.filter { selection.contains($0.completedAt) && $0.completedAt < selection.end }
-        return StudyPage("学习报告", detail: true) {
-            periodTabs
-            if log.loadFailed {
-                Text("暂时读不到学习记录。").studyCard()
-            } else {
-                if period == .day {
-                    if records.isEmpty { emptyReport }
-                    else { summary(records) }
+        let records = log.records.filter {
+            let day = $0.day(in: calendar)
+            return selection.contains(day) && day < selection.end
+        }
+        return GeometryReader { geometry in
+            let tablet = geometry.size.width >= 700
+            let wide = geometry.size.width >= 900 && geometry.size.width > geometry.size.height
+            StudyPage("学习报告", detail: true, contentWidth: wide ? 1080 : tablet ? 780 : 620,
+                      scrolls: !wide) {
+                if wide {
+                    Spacer()
+                    periodTabs.frame(width: 308)
                 }
-                if period == .day && horizontalSize == .regular && !records.isEmpty {
-                    Text("今天的专注").font(.headline)
-                    ForEach(records) { record in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(record.subject).fontWeight(.medium)
-                                Text(record.completedAt.formatted(date: .omitted, time: .shortened))
-                                    .font(.footnote).foregroundStyle(Ink.muted)
+            } content: {
+                if !wide { periodTabs }
+                if log.loadFailed {
+                    Text("暂时读不到学习记录。").studyCard()
+                } else if wide {
+                    HStack(alignment: .top, spacing: 28) {
+                        ScrollView {
+                            VStack(spacing: 20) {
+                                overview(records)
+                                subjects(records)
                             }
-                            Spacer()
-                            Text(PracticeRules.duration(record.minutes))
+                        }.frame(width: min(400, (geometry.size.width - 48) * 0.34))
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                details(selection, records: records, tablet: true, wide: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
-                        .studyCard()
+                    }
+                    .scrollIndicators(.hidden)
+                } else if tablet {
+                    overview(records)
+                    details(selection, records: records, tablet: true, wide: false)
+                    subjects(records, columns: 2)
+                } else {
+                    details(selection, records: records, tablet: false, wide: false)
+                    if period == .month || (period == .day && !records.isEmpty)
+                        || (period == .week && weekComparison.current > 0) {
+                        subjects(records)
+                    }
+                    Text(streakLabel).font(.subheadline).studyCard()
+                }
+            }
+        }
+        .onAppear(perform: refreshToday)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            refreshToday()
+        }
+    }
+
+    @ViewBuilder private func details(_ selection: DateInterval, records: [StudyRecord], tablet: Bool, wide: Bool) -> some View {
+        switch period {
+        case .day:
+            if tablet {
+                if wide {
+                    if records.isEmpty {
+                        emptyReport
+                    } else {
+                        Text("今天的专注").font(.title2.bold())
+                        subjects(records)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("今天的专注").font(.title2.bold())
+                        if records.isEmpty { emptyReport }
+                        else { dayChart(records) }
+                    }
+                    .frame(minHeight: 404, alignment: .topLeading)
+                    .studyCard()
+                }
+            } else if records.isEmpty {
+                emptyReport
+            } else {
+                summary(records)
+            }
+        case .week:
+            let empty = weekComparison.current == 0
+            if empty && !tablet { emptyReport }
+            weekChart(selection, height: tablet ? 350 : 140)
+            if empty && tablet { emptyReport }
+        case .month:
+            let minutes = records.reduce(0) { $0 + $1.minutes }
+            if tablet && !wide {
+                VStack(alignment: .leading, spacing: 20) {
+                    monthCalendar(selection, minutes: minutes, cellHeight: 64)
+                    if let day = selectedDay, day >= selection.start, day < selection.end {
+                        selectedDayReport(day, inline: true)
                     }
                 }
-                if period == .week {
-                    if records.isEmpty { emptyReport }
-                    weekChart(selection)
+                .studyCard()
+            } else {
+                monthCalendar(selection, minutes: minutes, cellHeight: tablet ? 64 : 36)
+                    .studyCard()
+                if let day = selectedDay, day >= selection.start, day < selection.end {
+                    selectedDayReport(day, inline: false)
                 }
-                if period == .month {
-                    monthChart(selection, minutes: records.reduce(0) { $0 + $1.minutes })
-                    if let day = selectedDay, selection.contains(day), day < selection.end {
-                        selectedDayReport(day)
+            }
+        }
+    }
+
+    private var streakLabel: String {
+        "连续打卡 \(ReportRules.streak(log.dailyMinutes, today: today, calendar: calendar)) 天"
+    }
+
+    private var weekComparison: (current: Int, prior: Int) {
+        ReportRules.weekComparison(log.dailyMinutes, today: today, calendar: calendar)
+    }
+
+    private var weekComparisonLabel: String {
+        let comparison = weekComparison
+        if comparison.prior == 0 { return "上周同期没有记录" }
+        if comparison.current == comparison.prior { return "和上周同期持平" }
+        return "比上周同期\(comparison.current > comparison.prior ? "多" : "少") \(PracticeRules.duration(abs(comparison.current - comparison.prior)))"
+    }
+
+    private func overview(_ records: [StudyRecord]) -> some View {
+        let label: String
+        let subtitle: String
+        let minutes: Int
+        switch period {
+        case .day:
+            label = "今天有效学习"
+            minutes = records.reduce(0) { $0 + $1.minutes }
+            subtitle = "专注 \(records.count) 次 · 走神 \(records.reduce(0) { $0 + $1.reminders }) 次"
+        case .week:
+            label = "本周有效学习"
+            minutes = weekComparison.current
+            subtitle = weekComparisonLabel
+        case .month:
+            label = "本月有效学习"
+            minutes = records.reduce(0) { $0 + $1.minutes }
+            let days = Set(records.filter { $0.minutes > 0 }.map { $0.day(in: calendar) })
+            subtitle = "学习 \(days.count) 天"
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(label).font(.subheadline)
+            Text(PracticeRules.duration(minutes))
+                .font(.system(size: 48, weight: .bold)).monospacedDigit()
+                .lineLimit(2).minimumScaleFactor(0.65)
+            Text(subtitle).font(.subheadline)
+            Text(streakLabel).font(.subheadline)
+        }
+        .foregroundStyle(Ink.paper)
+        .padding(28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.text, in: RoundedRectangle(cornerRadius: 28))
+    }
+
+    private func dayChart(_ records: [StudyRecord]) -> some View {
+        let totals = subjectTotals(records)
+        let minutes = max(1, totals.reduce(0) { $0 + $1.minutes })
+        return VStack(spacing: 16) {
+            Text("按科目统计").font(.subheadline).foregroundStyle(Ink.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView(.horizontal) {
+                HStack(alignment: .bottom, spacing: 20) {
+                    ForEach(totals) { item in
+                        VStack(spacing: 10) {
+                            Text(PracticeRules.duration(item.minutes)).font(.footnote).foregroundStyle(Ink.muted)
+                            RoundedRectangle(cornerRadius: 8).fill(Ink.reportHeat[3])
+                                .frame(height: 300 * CGFloat(item.minutes) / CGFloat(minutes))
+                                .frame(height: 300, alignment: .bottom)
+                            Text(item.name.isEmpty ? "未分类" : item.name).font(.caption).lineLimit(2)
+                        }
+                        .frame(minWidth: 72, maxWidth: .infinity)
                     }
                 }
-                if !records.isEmpty || period == .month { subjects(records) }
-                Text("连续打卡 \(log.streak) 天").font(.subheadline).studyCard()
+                .frame(minWidth: 0, maxWidth: .infinity)
             }
         }
     }
@@ -117,7 +262,7 @@ struct ReportScreen: View {
         case .week: component = .weekOfYear
         case .month: component = .month
         }
-        let date = period == .month ? month : Date()
+        let date = period == .month ? month : today
         return calendar.dateInterval(of: component, for: date) ?? DateInterval(start: date, duration: 0)
     }
 
@@ -132,15 +277,15 @@ struct ReportScreen: View {
         .studyCard()
     }
 
-    private func weekChart(_ interval: DateInterval) -> some View {
+    private func weekChart(_ interval: DateInterval, height: CGFloat) -> some View {
         let totals = log.dailyMinutes
         let values = (0..<7).map { index in
             calendar.date(byAdding: .day, value: index, to: interval.start).map { totals[$0, default: 0] } ?? 0
         }
         let peak = max(values.max() ?? 0, 1)
-        let comparison = ReportRules.weekComparison(totals, today: Date(), calendar: calendar)
+        let comparison = ReportRules.weekComparison(totals, today: today, calendar: calendar)
         let todayIndex = max(0, calendar.dateComponents([.day], from: interval.start,
-                                                        to: calendar.startOfDay(for: Date())).day ?? 0)
+                                                        to: calendar.startOfDay(for: today)).day ?? 0)
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("这一周").font(.headline)
@@ -153,7 +298,8 @@ struct ReportScreen: View {
                     VStack {
                         RoundedRectangle(cornerRadius: 3)
                             .fill(index == todayIndex ? Ink.text : Ink.line)
-                            .frame(height: 140 * CGFloat(values[index]) / CGFloat(peak))
+                            .frame(height: height * CGFloat(values[index]) / CGFloat(peak))
+                            .frame(height: height, alignment: .bottom)
                         Text(weekdays[index]).font(.caption)
                         Text(index == todayIndex ? "今天" : " ").font(.system(size: 10))
                     }
@@ -162,47 +308,52 @@ struct ReportScreen: View {
                     .accessibilityLabel("星期\(weekdays[index])，\(PracticeRules.duration(values[index]))")
                 }
             }
-            Text(comparison.prior == 0 ? "上周同期没有记录" : comparison.current == comparison.prior ? "和上周同期持平" :
-                 "比上周同期\(comparison.current > comparison.prior ? "多" : "少") \(PracticeRules.duration(abs(comparison.current - comparison.prior)))")
+            Text(weekComparisonLabel)
                 .font(.footnote).foregroundStyle(Ink.muted)
         }
         .studyCard()
     }
 
-    private func monthChart(_ interval: DateInterval, minutes: Int) -> some View {
+    private func monthCalendar(_ interval: DateInterval, minutes: Int, cellHeight: CGFloat) -> some View {
         let totals = log.dailyMinutes
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
         let offset = (calendar.component(.weekday, from: interval.start) + 5) % 7
         let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 0
-        let today = calendar.startOfDay(for: Date())
+        let today = calendar.startOfDay(for: self.today)
         let studiedDays = totals.keys.filter { interval.contains($0) && $0 < interval.end && totals[$0, default: 0] > 0 }.count
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { shiftMonth(-1) } label: {
-                    Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                        .background(Ink.soft, in: Circle())
                 }.accessibilityLabel("上个月")
-                .disabled(monthDistance <= -12)
+                .buttonStyle(.plain)
+                .disabled(monthOffset <= -12).opacity(monthOffset <= -12 ? 0.35 : 1)
                 Spacer()
-                Text(month.formatted(.dateTime.year().month().locale(Locale(identifier: "zh_CN")))).fontWeight(.medium)
+                Text("\(calendar.component(.year, from: month).formatted(.number.grouping(.never))) 年 \(calendar.component(.month, from: month)) 月")
+                    .font(.headline)
+                    .accessibilityIdentifier("reportMonthTitle")
                 Spacer()
                 Button { shiftMonth(1) } label: {
-                    Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                        .background(Ink.soft, in: Circle())
                 }.accessibilityLabel("下个月")
-                .disabled(calendar.isDate(month, equalTo: Date(), toGranularity: .month))
+                .buttonStyle(.plain)
+                .disabled(monthOffset == 0).opacity(monthOffset == 0 ? 0.35 : 1)
             }
             Text(PracticeRules.duration(minutes)).font(.system(size: 36, weight: .light))
             Text("学习 \(studiedDays) 天").font(.footnote).foregroundStyle(Ink.muted)
-            LazyVGrid(columns: columns, spacing: 4) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(weekdays, id: \.self) { Text($0).font(.caption).foregroundStyle(Ink.muted) }
                 ForEach(0..<(count + offset), id: \.self) { index in
                     if index < offset {
-                        Color.clear.frame(height: 36)
+                        Color.clear.frame(height: cellHeight)
                     } else if let date = calendar.date(byAdding: .day, value: index - offset, to: interval.start) {
                         let minutes = totals[date, default: 0]
                         Button { selectedDay = date } label: {
                             Text("\(index - offset + 1)")
                                 .font(.caption)
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .frame(maxWidth: .infinity, minHeight: cellHeight)
                                 .foregroundStyle(minutes >= 60 ? Ink.paper : Ink.text)
                                 .background(Ink.reportHeat[ReportRules.heatLevel(minutes: minutes)], in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
@@ -210,57 +361,87 @@ struct ReportScreen: View {
                                 .opacity(date > today ? 0.35 : 1)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(date.formatted(date: .abbreviated, time: .omitted))，\(PracticeRules.duration(minutes))")
+                        .accessibilityLabel("\(dayLabel(date))，学习\(PracticeRules.duration(minutes))")
+                        .accessibilityIdentifier("reportDay-\(index - offset + 1)")
+                        .accessibilityAddTraits(selectedDay == date ? .isSelected : [])
                     }
                 }
             }
         }
-        .studyCard()
     }
 
-    private var monthDistance: Int {
-        let current = calendar.dateInterval(of: .month, for: Date())?.start ?? Date()
-        let shown = calendar.dateInterval(of: .month, for: month)?.start ?? month
-        return calendar.dateComponents([.month], from: current, to: shown).month ?? 0
+    private var month: Date {
+        let start = calendar.dateInterval(of: .month, for: today)?.start ?? today
+        return calendar.date(byAdding: .month, value: monthOffset, to: start) ?? start
     }
 
     private func shiftMonth(_ amount: Int) {
-        guard (-12...0).contains(monthDistance + amount),
-              let next = calendar.date(byAdding: .month, value: amount, to: month) else { return }
-        month = next
+        guard (-12...0).contains(monthOffset + amount) else { return }
+        monthOffset += amount
         selectTodayIfVisible()
     }
 
     private func selectTodayIfVisible() {
-        let today = Date()
-        selectedDay = calendar.isDate(month, equalTo: today, toGranularity: .month) ? calendar.startOfDay(for: today) : nil
+        selectedDay = monthOffset == 0 ? calendar.startOfDay(for: today) : nil
     }
 
-    @ViewBuilder private func selectedDayReport(_ day: Date) -> some View {
-        let records = log.records.filter { calendar.isDate($0.completedAt, inSameDayAs: day) }
+    private func refreshToday() {
+        today = .now
+        if period == .month { selectTodayIfVisible() }
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
+    }
+
+    @ViewBuilder private func selectedDayReport(_ day: Date, inline: Bool) -> some View {
+        let records = log.records.filter { $0.day(in: calendar) == calendar.startOfDay(for: day) }
+        if inline {
+            selectedDaySummary(day, records: records)
+            subjects(records, columns: 2)
+        } else {
+            selectedDaySummary(day, records: records).studyCard()
+            if !records.isEmpty { subjects(records) }
+        }
+    }
+
+    private func selectedDaySummary(_ day: Date, records: [StudyRecord]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(day.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))).font(.headline)
+            Text(dayLabel(day)).font(.headline).accessibilityIdentifier("reportSelectedDay")
             Text(PracticeRules.duration(records.reduce(0) { $0 + $1.minutes })).font(.title2)
             if records.isEmpty { Text("当天暂无学习记录").font(.footnote).foregroundStyle(Ink.muted) }
         }
-        .studyCard()
-        if !records.isEmpty { subjects(records) }
     }
 
-    private func subjects(_ records: [StudyRecord]) -> some View {
+    private func subjectTotals(_ records: [StudyRecord]) -> [SubjectTotal] {
         let totals = Dictionary(grouping: records, by: \.subject).mapValues { $0.reduce(0) { $0 + $1.minutes } }
-        let names = totals.keys.sorted { lhs, rhs in
-            totals[lhs] == totals[rhs] ? lhs < rhs : totals[lhs, default: 0] > totals[rhs, default: 0]
+        return totals.map { SubjectTotal(name: $0.key, minutes: $0.value) }.sorted { lhs, rhs in
+            lhs.minutes == rhs.minutes ? lhs.name < rhs.name : lhs.minutes > rhs.minutes
         }
+    }
+
+    private func subjects(_ records: [StudyRecord], columns: Int = 1) -> some View {
+        let items = subjectTotals(records)
+        let total = Double(max(1, items.reduce(0) { $0 + $1.minutes }))
         return VStack(alignment: .leading, spacing: 10) {
             Text("科目时长").font(.headline)
-            ForEach(names, id: \.self) { name in
-                HStack {
-                    Text(name.isEmpty ? "未分类" : name)
-                    Spacer()
-                    Text(PracticeRules.duration(totals[name, default: 0]))
-                        .foregroundStyle(Ink.muted)
-                }.frame(minHeight: 38)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: columns), spacing: 12) {
+                ForEach(items) { item in
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text(item.name.isEmpty ? "未分类" : item.name)
+                            Spacer()
+                            Text(PracticeRules.duration(item.minutes)).foregroundStyle(Ink.muted)
+                        }.frame(minHeight: columns == 2 ? 44 : 38)
+                        if columns == 2 {
+                            ProgressView(value: Double(item.minutes), total: total)
+                                .tint(Ink.reportHeat[3])
+                                .accessibilityHidden(true)
+                        } else {
+                            Divider()
+                        }
+                    }
+                }
             }
         }
         .studyCard()

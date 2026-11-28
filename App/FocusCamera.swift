@@ -42,6 +42,20 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     private var assessor = CameraFrameAssessment()
     private var orientation = AVCaptureVideoOrientation.portrait
     private var connection: AVCaptureConnection?
+    private var attemptedRecovery = false
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(captureInterrupted(_:)),
+                           name: AVCaptureSession.wasInterruptedNotification, object: session)
+        center.addObserver(self, selector: #selector(captureResumed(_:)),
+                           name: AVCaptureSession.interruptionEndedNotification, object: session)
+        center.addObserver(self, selector: #selector(captureFailed(_:)),
+                           name: AVCaptureSession.runtimeErrorNotification, object: session)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
 
     @MainActor
     func connectPreview(_ layer: AVCaptureVideoPreviewLayer) {
@@ -52,8 +66,8 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         queue.async {
             self.runID = id
             self.receive = receive
-            self.assessor = CameraFrameAssessment()
-            self.lastFrame = 0
+            self.resetAssessment()
+            self.attemptedRecovery = false
             self.orientation = orientation
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized:
@@ -79,18 +93,57 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         queue.async {
             guard self.runID != nil, self.orientation != orientation else { return }
             self.orientation = orientation
-            self.assessor = CameraFrameAssessment()
+            self.resetAssessment()
             self.applyOrientation()
-            self.publish(.starting)
+            self.publish(self.session.isInterrupted ? .interrupted : .starting)
         }
     }
 
     func stop() {
-        queue.async {
-            self.runID = nil
-            self.receive = nil
-            if self.session.isRunning { self.session.stopRunning() }
+        queue.async { self.stopCapture() }
+    }
+
+    private func stopCapture() {
+        runID = nil
+        receive = nil
+        if session.isRunning || session.isInterrupted { session.stopRunning() }
+    }
+
+    @objc private func captureInterrupted(_ notification: Notification) {
+        queue.async { [weak self] in
+            guard let self, self.runID != nil else { return }
+            self.resetAssessment()
+            self.publish(.interrupted)
         }
+    }
+
+    @objc private func captureResumed(_ notification: Notification) {
+        queue.async { [weak self] in
+            guard let self, self.runID != nil, !self.session.isInterrupted else { return }
+            self.resetAssessment()
+            self.publish(.starting)
+        }
+    }
+
+    @objc private func captureFailed(_ notification: Notification) {
+        let reset = (notification.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+        queue.async { [weak self] in
+            guard let self, self.runID != nil else { return }
+            self.resetAssessment()
+            if reset && !self.attemptedRecovery {
+                self.attemptedRecovery = true
+                self.publish(.starting)
+                self.startCapture()
+            } else {
+                self.publish(Observation(reading: .unavailable, reason: .unavailable))
+                self.stopCapture()
+            }
+        }
+    }
+
+    private func resetAssessment() {
+        assessor = CameraFrameAssessment()
+        lastFrame = -.infinity
     }
 
     private func startCapture() {
@@ -100,8 +153,9 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
             return
         }
         applyOrientation()
-        if !session.isRunning { session.startRunning() }
-        if !session.isRunning { publish(Observation(reading: .unavailable, reason: .unavailable)) }
+        if !session.isRunning && !session.isInterrupted { session.startRunning() }
+        if session.isInterrupted { publish(.interrupted) }
+        else if !session.isRunning { publish(Observation(reading: .unavailable, reason: .unavailable)) }
     }
 
     private func configure() -> Bool {
@@ -135,21 +189,24 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard runID != nil, now - lastFrame >= 0.4 else { return }
+        guard runID != nil, !session.isInterrupted, now - lastFrame >= 0.4 else { return }
         lastFrame = now
+        attemptedRecovery = false
         let pixels = CMSampleBufferGetImageBuffer(sampleBuffer)
-        let light = pixels.flatMap(averageLight)
+        let luminance = pixels.flatMap(sampleLuminance)
+        let light = luminance?.average
+        let contrast = luminance?.contrast
         guard let pixels, let light, CameraFrameAssessment.canAnalyze(light) else {
-            publish(assessor.assess(at: now, light: light, faces: nil))
+            publish(assessor.assess(at: now, light: light, contrast: contrast, faces: nil))
             return
         }
         do {
             let handler = VNImageRequestHandler(cvPixelBuffer: pixels,
                                                 orientation: connection.isVideoOrientationSupported ? .up : .leftMirrored)
             let faces = try detection.detect(using: handler)
-            publish(assessor.assess(at: now, light: light, faces: faces))
+            publish(assessor.assess(at: now, light: light, contrast: contrast, faces: faces))
         } catch {
-            publish(assessor.assess(at: now, light: light, faces: nil))
+            publish(assessor.assess(at: now, light: light, contrast: contrast, faces: nil))
         }
     }
 
@@ -158,7 +215,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         DispatchQueue.main.async { receive(observation) }
     }
 
-    private func averageLight(_ pixels: CVPixelBuffer) -> Double? {
+    private func sampleLuminance(_ pixels: CVPixelBuffer) -> CameraFrameAssessment.LuminanceSamples? {
         guard CVPixelBufferGetPlaneCount(pixels) > 0,
               CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
@@ -167,12 +224,12 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         let height = CVPixelBufferGetHeightOfPlane(pixels, 0)
         let strideBytes = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
         let luminance = base.assumingMemoryBound(to: UInt8.self)
-        var sum = 0
+        var samples = CameraFrameAssessment.LuminanceSamples()
         for row in 1...8 {
             for column in 1...8 {
-                sum += Int(luminance[(height * row / 9) * strideBytes + (width * column / 9)])
+                samples.add(luminance[(height * row / 9) * strideBytes + (width * column / 9)])
             }
         }
-        return Double(sum) / 64
+        return samples
     }
 }

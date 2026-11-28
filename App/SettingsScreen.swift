@@ -4,32 +4,57 @@ import UserNotifications
 struct ReminderDraft {
     var enabled: Bool
     var time: Date
+    private static let identifier = "daily-study-reminder"
+    @MainActor private static var pending: Task<Void, Never>?
 
-    init() {
+    init(defaultEnabled: Bool = false) {
         let defaults = UserDefaults.standard
-        enabled = defaults.bool(forKey: "reminderEnabled")
+        enabled = defaults.object(forKey: "reminderEnabled") as? Bool ?? defaultEnabled
         let saved = defaults.string(forKey: "reminderTime") ?? "19:30"
         let parts = saved.split(separator: ":").compactMap { Int($0) }
         time = Calendar.current.date(bySettingHour: parts.first ?? 19, minute: parts.last ?? 30,
                                      second: 0, of: Date()) ?? Date()
     }
 
-    @MainActor func save() async throws {
+    @MainActor func save(foxName: String) async throws {
+        let previous = Self.pending
+        let operation = Task {
+            await previous?.value
+            try await apply(foxName: foxName)
+        }
+        Self.pending = Task { _ = await operation.result }
+        try await operation.value
+    }
+
+    @MainActor static func reset() async {
+        let previous = pending
+        let operation = Task {
+            await previous?.value
+            let center = UNUserNotificationCenter.current()
+            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+            center.removeDeliveredNotifications(withIdentifiers: [identifier])
+            UserDefaults.standard.removeObject(forKey: "reminderEnabled")
+            UserDefaults.standard.removeObject(forKey: "reminderTime")
+        }
+        pending = operation
+        await operation.value
+    }
+
+    @MainActor private func apply(foxName: String) async throws {
         let center = UNUserNotificationCenter.current()
         let defaults = UserDefaults.standard
-        let identifier = "daily-study-reminder"
         let components = Calendar.current.dateComponents([.hour, .minute], from: time)
         if enabled {
             let allowed = try await center.requestAuthorization(options: [.alert, .sound])
             guard allowed else { throw ReminderError.permissionDenied }
             let content = UNMutableNotificationContent()
             content.title = "凝神"
-            content.body = "阿凝在蒲团上等你。"
+            content.body = "\(foxName)已经在蒲团上坐好了"
             content.sound = .default
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+            try await center.add(UNNotificationRequest(identifier: Self.identifier, content: content, trigger: trigger))
         } else {
-            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+            center.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
         }
         defaults.set(enabled, forKey: "reminderEnabled")
         defaults.set(String(format: "%02d:%02d", components.hour ?? 19, components.minute ?? 30), forKey: "reminderTime")
@@ -42,51 +67,217 @@ struct ReminderDraft {
 }
 
 struct SettingsScreen: View {
+    private enum Modal: Hashable, Identifiable {
+        case editor(SettingsEditor.Field), feedback
+        var id: Self { self }
+    }
+
     @ObservedObject var log: StudyLog
     @Environment(\.horizontalSizeClass) private var horizontalSize
     private var prefs = AppPreferences()
     @AppStorage("reminderEnabled") private var reminderEnabled = false
     @AppStorage("reminderTime") private var reminderTime = "19:30"
     @State private var showClear = false
-    @State private var editName = false
-    @State private var name = ""
     @State private var failure = false
-    @State private var editDailyGoal = false
+    @State private var clearing = false
+    @State private var modal: Modal?
+    @State private var feedback = FeedbackClient.Draft()
+    @State private var feedbackSending = false
+    @State private var feedbackSucceeded = false
 
     init(log: StudyLog) { self.log = log }
 
+    private var mainContent: some View {
+        GeometryReader { geometry in
+            let tablet = geometry.size.width >= 700
+            let wide = geometry.size.width >= 840 && geometry.size.width > geometry.size.height
+            ScrollView {
+                settings(tablet: tablet, wide: wide, width: geometry.size.width)
+                    .frame(maxWidth: tablet ? 1160 : 620, alignment: .leading)
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Ink.paper.ignoresSafeArea())
+        .foregroundStyle(Ink.text)
+        .toolbar(.hidden, for: .navigationBar)
+        .buttonStyle(.plain)
+        .alert("清除全部学习数据？", isPresented: $showClear) {
+            Button("清除", role: .destructive, action: clear)
+            Button("取消", role: .cancel) {}
+        } message: { Text("学习记录、修为、狐谱、请假和装扮都会被删除，且无法恢复。") }
+        .alert("暂时无法清除学习数据", isPresented: $failure) { Button("好", role: .cancel) {} }
+    }
+
     var body: some View {
-        StudyPage("我的") {
-            if horizontalSize == .regular {
-                VStack(spacing: 6) {
-                    let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
-                    AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament)
-                        .frame(width: 110)
+        if #available(iOS 16.4, *) {
+            contentWithFeedbackNotice.fullScreenCover(item: $modal) { selected in
+                modalContent(selected, showsBackdrop: true)
+                    .presentationBackground(.clear)
+            }
+        } else {
+            contentWithFeedbackNotice.sheet(item: $modal) { selected in
+                modalContent(selected, showsBackdrop: false)
+                    .presentationDetents([.medium, .large])
+            }
+        }
+    }
+
+    private var contentWithFeedbackNotice: some View {
+        mainContent
+            .overlay(alignment: .bottom) {
+                if feedbackSucceeded {
+                    Text("反馈已提交").font(.subheadline)
+                        .padding(.horizontal, 18).padding(.vertical, 12)
+                        .foregroundStyle(Ink.paper).background(Ink.text, in: Capsule())
+                        .padding(.bottom, 14)
+                        .allowsHitTesting(false)
+                }
+            }
+            .task(id: feedbackSucceeded) {
+                guard feedbackSucceeded else { return }
+                do { try await Task.sleep(for: .seconds(3)) }
+                catch { return }
+                feedbackSucceeded = false
+            }
+    }
+
+    @ViewBuilder private func modalContent(_ selected: Modal, showsBackdrop: Bool) -> some View {
+        switch selected {
+        case .editor(let field):
+            SettingsEditor(field: field, showsBackdrop: showsBackdrop)
+        case .feedback:
+            SettingsDialog(showsBackdrop: showsBackdrop, isBusy: $feedbackSending) {
+                FeedbackForm(draft: $feedback, sending: $feedbackSending) {
+                    modal = nil
+                    feedbackSucceeded = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func settings(tablet: Bool, wide: Bool, width: CGFloat) -> some View {
+        if wide {
+            HStack(alignment: .top, spacing: 24) {
+                profile(wide: true).frame(width: min(360, width * 0.29))
+                VStack(spacing: 20) {
+                    practiceSettings
+                    otherSettings
+                }.frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 20) {
+                    reminderSettings
+                    localDataNote
+                }.frame(maxWidth: .infinity)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: tablet ? 22 : 14) {
+                settingsTitle(tablet: tablet)
+                if tablet {
+                    profile(wide: false)
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(spacing: 20) {
+                            practiceSettings
+                            otherSettings
+                        }.frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 20) {
+                            reminderSettings
+                            localDataNote
+                        }.frame(maxWidth: .infinity)
+                    }
+                } else {
+                    practiceSettings
+                    reminderSettings
+                    otherSettings
+                }
+            }
+        }
+    }
+
+    private func settingsTitle(tablet: Bool) -> some View {
+        Text("我的")
+            .font(.system(size: tablet ? 40 : 26, weight: .bold))
+            .tracking(tablet ? 6 : 0)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func profile(wide: Bool) -> some View {
+        let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
+        let layout = wide ? AnyLayout(VStackLayout(spacing: 18)) : AnyLayout(HStackLayout(spacing: 28))
+        return VStack(alignment: .leading, spacing: 18) {
+            if wide { settingsTitle(tablet: true) }
+            layout {
+                AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament,
+                         dimmed: log.practice.dimmed)
+                    .frame(width: wide ? 192 : 220)
+                VStack(alignment: wide ? .center : .leading, spacing: 10) {
                     Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])").font(.title2.bold())
-                    Text("陪你静坐了 \(PracticeRules.duration(log.totalMinutes))")
+                    Text("陪你静坐了 \(PracticeRules.duration(log.practice.minutes))")
                         .font(.footnote).foregroundStyle(Ink.muted)
+                    HStack {
+                        profileStat("连续打卡", value: log.streak)
+                        profileStat("学习天数", value: log.studyDays())
+                        profileStat("灵石", value: log.practice.stones, color: Ink.gold)
+                    }
+                    .padding(.vertical, 14)
+                    .background(Ink.paper, in: RoundedRectangle(cornerRadius: 22))
                 }
                 .frame(maxWidth: .infinity)
-                .studyCard()
             }
-            Text("修行").font(.footnote).foregroundStyle(Ink.muted)
-            VStack(spacing: 0) {
-                NavigationLink { GoalSetup(log: log, firstRun: false) } label: {
-                    row("修行目标", detail: goalLabel)
-                }
-                Divider()
-                Button { editDailyGoal = true } label: { row("每日目标", detail: "\(prefs.dailyGoal.formatted()) 小时") }
-                Divider()
-                Button { name = prefs.foxName; editName = true } label: { row("狐狸的名字", detail: prefs.foxName) }
-                Divider()
-                NavigationLink { DecorScreen(log: log, shop: false) } label: { row("书斋装扮") }
+        }
+        .padding(24)
+        .background(Ink.soft, in: RoundedRectangle(cornerRadius: 32))
+    }
+
+    private func profileStat(_ label: String, value: Int, color: Color = Ink.text) -> some View {
+        VStack(spacing: 6) {
+            Text("\(value)").font(.title2).monospacedDigit().foregroundStyle(color)
+            Text(label).font(.footnote).foregroundStyle(Ink.muted)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var localDataNote: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("学习数据只保存在这台设备上").font(.headline)
+            Text("学习记录和修为都留在本机。清除数据前，请再想一想。")
+                .font(.subheadline).foregroundStyle(Ink.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.footnote).foregroundStyle(Ink.muted).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: content).studyCard()
+        }
+    }
+
+    private var practiceSettings: some View {
+        section("修行") {
+            NavigationLink { GoalSetup(log: log, firstRun: false) } label: {
+                row("修行目标", detail: goalLabel)
             }
-            .studyCard()
-            Text("提醒与声音").font(.footnote).foregroundStyle(Ink.muted)
-            VStack(spacing: 0) {
-                NavigationLink { ReminderSettings() } label: {
+            Divider()
+            Button { modal = .editor(.dailyGoal) } label: { row("每日目标", detail: "\(prefs.dailyGoal.formatted()) 小时") }
+                .accessibilityIdentifier("editDailyGoal")
+                .accessibilityValue("\(prefs.dailyGoal.formatted()) 小时")
+            Divider()
+            Button { modal = .editor(.name) } label: { row("狐狸的名字", detail: prefs.foxName) }
+                .accessibilityIdentifier("editFoxName")
+                .accessibilityValue(prefs.foxName)
+            Divider()
+            NavigationLink { DecorScreen(log: log, shop: false) } label: { row("书斋装扮") }
+        }
+    }
+
+    private var reminderSettings: some View {
+        section("提醒与声音") {
+            Group {
+                Button { modal = .editor(.reminder) } label: {
                     row("每日提醒", detail: reminderEnabled ? reminderTime : "不提醒")
                 }
+                .accessibilityIdentifier("editDailyReminder")
                 Divider()
                 Button {
                     prefs.reminderTone = prefs.reminderTone == "温柔" ? "严格" :
@@ -96,61 +287,48 @@ struct SettingsScreen: View {
                 }
                 .accessibilityIdentifier("reminderTone")
                 .accessibilityValue(prefs.reminderTone)
-                Toggle("在座提醒", isOn: binding(\.cameraEnabled)).frame(minHeight: 48)
-                NavigationLink { CameraCheckScreen() } label: { row("摄像头自检") }
-                    .accessibilityIdentifier("openCameraCheck")
-                Divider()
-                Button {
-                    prefs.breakMinutes = prefs.breakMinutes == 5 ? 10 : prefs.breakMinutes == 10 ? 0 : 5
-                } label: {
-                    row("专注后休息", detail: prefs.breakMinutes == 0 ? "不休息" : "\(prefs.breakMinutes) 分钟")
-                }
-                Toggle("开始和结束的磬声", isOn: binding(\.chime)).frame(minHeight: 48)
-                Divider()
-                Button { prefs.noise = prefs.noise.next } label: {
-                    row("白噪音", detail: prefs.noise == .off ? "关" : prefs.noise.title)
-                }
             }
-            .studyCard()
-            Text("其他").font(.footnote).foregroundStyle(Ink.muted)
-            VStack(spacing: 0) {
-                row("深色模式", detail: "跟随系统")
-                Divider()
-                NavigationLink { FeedbackScreen() } label: { row("反馈与客服") }
-                Divider()
-                NavigationLink { PolicyScreen(title: "隐私政策", document: "privacy") } label: { row("隐私政策") }
-                Divider()
-                NavigationLink { PolicyScreen(title: "用户协议", document: "terms") } label: { row("用户协议") }
-                Divider()
-                Button(role: .destructive) { showClear = true } label: {
-                    row("清除全部学习数据").foregroundStyle(Ink.accent)
-                }
+            Divider()
+            Toggle("在座提醒", isOn: binding(\.cameraEnabled)).frame(minHeight: 48)
+            Divider()
+            NavigationLink { CameraCheckScreen() } label: { row("摄像头自检") }
+                .accessibilityIdentifier("openCameraCheck")
+            Divider()
+            Button {
+                prefs.breakMinutes = prefs.breakMinutes == 5 ? 10 : prefs.breakMinutes == 10 ? 0 : 5
+            } label: {
+                row("专注后休息", detail: prefs.breakMinutes == 0 ? "不休息" : "\(prefs.breakMinutes) 分钟")
             }
-            .studyCard()
-        }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $editDailyGoal) {
-            DailyGoalSheet(hours: binding(\.dailyGoal))
-                .presentationDetents([.height(255), .medium])
-                .presentationDragIndicator(.visible)
-        }
-        .alert("狐狸的名字", isPresented: $editName) {
-            TextField("阿凝", text: $name)
-            Button("保存") {
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                prefs.foxName = trimmed.isEmpty ? "阿凝" : String(trimmed.prefix(12))
+            Toggle("开始和结束的磬声", isOn: binding(\.chime)).frame(minHeight: 48)
+            Divider()
+            Button { prefs.noise = prefs.noise.next } label: {
+                row("白噪音", detail: prefs.noise == .off ? "关" : prefs.noise.title)
             }
-            Button("取消", role: .cancel) {}
         }
-        .alert("清除全部学习数据？", isPresented: $showClear) {
-            Button("清除", role: .destructive, action: clear)
-            Button("取消", role: .cancel) {}
-        } message: { Text("学习记录、修为、狐谱、请假和装扮都会被删除，且无法恢复。") }
-        .alert("暂时无法清除学习数据", isPresented: $failure) { Button("好", role: .cancel) {} }
+    }
+
+    private var otherSettings: some View {
+        section("其他") {
+            row("深色模式", detail: "跟随系统")
+            Divider()
+            Button { modal = .feedback } label: { row("反馈与客服") }
+                .accessibilityIdentifier("openFeedback")
+            Divider()
+            NavigationLink { PolicyScreen(title: "隐私政策", document: "privacy") } label: { row("隐私政策") }
+            Divider()
+            NavigationLink { PolicyScreen(title: "用户协议", document: "terms") } label: { row("用户协议") }
+            Divider()
+            Button(role: .destructive) { showClear = true } label: {
+                row("清除全部学习数据").foregroundStyle(Ink.accent)
+            }
+            .disabled(clearing)
+        }
     }
 
     private var goalLabel: String {
-        guard let date = prefs.examDate else { return "长期修行" }
+        guard let date = prefs.examDate, !prefs.examName.isEmpty else {
+            return "长期修行 · \(prefs.goalHours.formatted(.number.grouping(.never))) 小时"
+        }
         let parts = log.calendar.dateComponents([.year, .month, .day], from: date)
         return "\(prefs.examName) · \(parts.year ?? 0).\(parts.month ?? 0).\(parts.day ?? 0)"
     }
@@ -169,17 +347,20 @@ struct SettingsScreen: View {
             Text(detail).foregroundStyle(Ink.muted)
             if title != "深色模式" { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted) }
         }
-        .frame(minHeight: 48)
+        .frame(minHeight: horizontalSize == .regular ? 56 : 48)
         .contentShape(Rectangle())
     }
 
     private func clear() {
+        guard !clearing else { return }
         do {
             try log.clear()
-            var reminder = ReminderDraft()
-            reminder.enabled = false
-            Task { try? await reminder.save() }
-            prefs.reset()
+            clearing = true
+            Task {
+                defer { clearing = false }
+                await ReminderDraft.reset()
+                prefs.reset()
+            }
         } catch {
             SupportDiagnostics.record("清除学习数据失败")
             failure = true
@@ -187,270 +368,230 @@ struct SettingsScreen: View {
     }
 }
 
-private struct DailyGoalSheet: View {
+private struct SettingsDialog<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
-    @Binding var hours: Double
-    @State private var draft: Double
+    let showsBackdrop: Bool
+    @Binding var isBusy: Bool
+    let content: Content
 
-    init(hours: Binding<Double>) {
-        _hours = hours
-        _draft = State(initialValue: hours.wrappedValue)
+    init(showsBackdrop: Bool, isBusy: Binding<Bool>, @ViewBuilder content: () -> Content) {
+        self.showsBackdrop = showsBackdrop
+        _isBusy = isBusy
+        self.content = content()
     }
 
     var body: some View {
-        StudyPage("每日目标") {
-            Stepper("\(draft.formatted()) 小时", value: $draft, in: 0.5...12, step: 0.5)
-                .studyCard()
-            Button("保存") { hours = draft; dismiss() }.buttonStyle(StudyButton())
-        }
-    }
-}
-
-struct ReminderSettings: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = ReminderDraft()
-    @State private var status: String?
-    @State private var saving = false
-
-    var body: some View {
-        StudyPage("每日提醒", detail: true) {
-            VStack {
-                Toggle("每天提醒我", isOn: $draft.enabled)
-                DatePicker("提醒时间", selection: $draft.time, displayedComponents: .hourAndMinute)
-                    .disabled(!draft.enabled)
-            }
-            .studyCard()
-            Button("保存") {
-                saving = true
-                Task {
-                    defer { saving = false }
-                    do { try await draft.save(); dismiss() }
-                    catch {
-                        SupportDiagnostics.record("设置每日提醒失败")
-                        status = error.localizedDescription
-                    }
-                }
-            }
-            .buttonStyle(StudyButton()).disabled(saving)
-            if let status { Text(status).foregroundStyle(Ink.accent) }
-        }
-    }
-}
-
-struct GoalSetup: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var log: StudyLog
-    let firstRun: Bool
-    let newCycle: Bool
-    private var prefs = AppPreferences()
-    @State private var step = 0
-    @State private var name = "阿凝"
-    @State private var hasExam = false
-    @State private var exam = "考公"
-    @State private var examDate = Calendar.current.date(byAdding: .day, value: 120, to: Date()) ?? Date()
-    @State private var daily = 4.0
-    @State private var total = 500.0
-    @State private var reminder = ReminderDraft()
-    @State private var consent = false
-    @State private var saving = false
-
-    init(log: StudyLog, firstRun: Bool, newCycle: Bool = false) {
-        self.log = log
-        self.firstRun = firstRun
-        self.newCycle = newCycle
-    }
-
-    private var goalHours: Double {
-        guard hasExam else { return total }
-        let today = log.calendar.startOfDay(for: Date())
-        let end = log.calendar.startOfDay(for: examDate)
-        let days = log.calendar.dateComponents([.day], from: today, to: end).day ?? 1
-        return daily * Double(max(1, days))
-    }
-
-    var body: some View {
-        if firstRun {
-            NavigationStack { content }
-        } else {
-            content
-        }
-    }
-
-    private var content: some View {
-        StudyPage(step == 0 ? "第一次见面" : step == 1 ? "定一个修行目标" : "九条尾巴的时间表", detail: !firstRun) {
-            if step == 0 { introduction }
-            if step == 1 { goalForm }
-            if step == 2 { schedule }
-            Button(step == 2 ? "开始修行" : "继续", action: advance)
-                .buttonStyle(StudyButton())
-                .disabled(saving || (step == 0 && !consent))
-                .opacity(step == 0 && !consent ? 0.5 : 1)
-            if step > (firstRun ? 0 : 1) { Button("上一步") { step -= 1 }.frame(minHeight: 44) }
-        }
-        .onAppear {
-            if !firstRun && step == 0 {
-                step = 1
-                name = prefs.foxName
-                daily = prefs.dailyGoal
-                if newCycle {
-                    hasExam = true
-                } else {
-                    if let saved = prefs.examDate {
-                        hasExam = true
-                        examDate = max(saved, Calendar.current.startOfDay(for: Date()))
-                    } else { total = min(2000, max(50, prefs.goalHours)) }
-                    if !prefs.examName.isEmpty { exam = prefs.examName }
-                }
-            }
-        }
-    }
-
-    private var introduction: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            AningFox().frame(width: 180).frame(maxWidth: .infinity)
-            Text("一只白狐，来陪你修行").font(.title2.bold())
-            Text("你学一分钟，它就多一分修为。\n考试之前，一起修满九尾。").foregroundStyle(Ink.muted)
-            TextField("给它起个名字", text: $name).textFieldStyle(.roundedBorder)
-            HStack {
-                NavigationLink("隐私政策") { PolicyScreen(title: "隐私政策", document: "privacy") }
-                NavigationLink("用户协议") { PolicyScreen(title: "用户协议", document: "terms") }
-            }
-            Toggle("我已阅读并同意隐私政策和用户协议", isOn: $consent)
-        }
-        .studyCard()
-    }
-
-    private var goalForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("九条尾巴会按你的目标分配，最后一条在考前长出").foregroundStyle(Ink.muted)
-            Picker("目标类型", selection: $hasExam) {
-                Text("长期修行").tag(false)
-                Text("备考").tag(true)
-            }.pickerStyle(.segmented)
-            if hasExam {
-                Picker("考什么", selection: $exam) {
-                    ForEach(["考公", "考研", "考证", "其他"], id: \.self) { Text($0).tag($0) }
-                }
-                DatePicker("考试日期", selection: $examDate, in: Calendar.current.startOfDay(for: Date())...,
-                           displayedComponents: .date)
+        ZStack {
+            if showsBackdrop {
+                Ink.color(0x181614).opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { if !isBusy { dismiss() } }
+                    .accessibilityHidden(true)
             } else {
-                Stepper("总目标 \(Int(total)) 小时", value: $total, in: 50...2000, step: 50)
+                Ink.paper.ignoresSafeArea()
             }
-            Stepper("每天学 \(daily.formatted()) 小时", value: $daily, in: 0.5...12, step: 0.5)
-            if firstRun {
-                Toggle("每天提醒我", isOn: $reminder.enabled)
-                if reminder.enabled {
-                    DatePicker("提醒时间", selection: $reminder.time, displayedComponents: .hourAndMinute)
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView { content }.scrollIndicators(.hidden)
+            }
+            .frame(maxWidth: 480)
+            .padding(24)
+        }
+        .interactiveDismissDisabled(isBusy)
+        .accessibilityAction(.escape) { if !isBusy { dismiss() } }
+    }
+}
+
+private struct SettingsEditor: View {
+    enum Field: String, Hashable {
+        case name = "狐狸的名字", dailyGoal = "每日目标", reminder = "每日提醒"
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    private var prefs = AppPreferences()
+    let field: Field
+    let showsBackdrop: Bool
+    @State private var name: String
+    @State private var hours: Double
+    @State private var reminder = ReminderDraft()
+    @State private var saving = false
+    @State private var status: String?
+
+    init(field: Field, showsBackdrop: Bool) {
+        self.field = field
+        self.showsBackdrop = showsBackdrop
+        let prefs = AppPreferences()
+        _name = State(initialValue: prefs.foxName)
+        _hours = State(initialValue: prefs.dailyGoal)
+    }
+
+    var body: some View {
+        SettingsDialog(showsBackdrop: showsBackdrop, isBusy: $saving) {
+            panel
+        }
+    }
+
+    private var panel: some View {
+        VStack(spacing: 20) {
+            Text(field.rawValue).font(.title3.weight(.medium))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("settingsEditorTitle")
+            controls
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(Ink.accent)
+            }
+            HStack(spacing: 12) {
+                Button { dismiss() } label: {
+                    Text("取消").frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Ink.soft, in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(Rectangle())
+                }
+                Button(action: save) {
+                    Text("保存").frame(maxWidth: .infinity, minHeight: 56)
+                        .foregroundStyle(Ink.paper)
+                        .background(Ink.text, in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(Rectangle())
                 }
             }
-            Text("\(goalHours.formatted()) 小时修满九尾").font(.headline)
+            .buttonStyle(.plain)
         }
-        .studyCard()
+        .foregroundStyle(Ink.text)
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+        .disabled(saving)
     }
 
-    private var schedule: some View {
-        VStack(spacing: 10) {
-            ForEach(Array(PracticeRules.thresholds(goalHours).enumerated()), id: \.offset) { index, hours in
-                LabeledContent(PracticeRules.names[index],
-                               value: hasExam ? "第 \(max(1, Int(ceil(hours / daily)))) 天" : "\(hours.formatted()) 小时")
+    @ViewBuilder private var controls: some View {
+        switch field {
+        case .name:
+            TextField("阿凝", text: $name)
+                .font(.title3)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 54)
+                .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityIdentifier("foxNameDraft")
+                .submitLabel(.done)
+                .onSubmit(save)
+        case .dailyGoal:
+            HStack(spacing: 16) {
+                goalButton("−", label: "减少半小时", step: -0.5, enabled: hours > 0.5)
+                Text("\(hours.formatted()) 小时").font(.title3).monospacedDigit()
+                    .accessibilityIdentifier("dailyGoalDraft")
+                goalButton("+", label: "增加半小时", step: 0.5, enabled: hours < 12)
             }
-            Text("越往后越难，最后一尾在修满目标时长时长出").font(.footnote).foregroundStyle(Ink.muted)
+        case .reminder:
+            VStack(spacing: 0) {
+                Toggle("每日提醒", isOn: $reminder.enabled)
+                    .tint(Ink.text)
+                    .frame(minHeight: 56)
+                    .accessibilityIdentifier("dailyReminderSwitch")
+                DatePicker("提醒时间", selection: $reminder.time, displayedComponents: .hourAndMinute)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
+                    .frame(minHeight: 56)
+                    .accessibilityIdentifier("dailyReminderTime")
+            }
         }
-        .studyCard()
     }
 
-    private func advance() {
-        if step < 2 { step += 1; return }
-        saving = true
-        Task {
-            defer { saving = false }
-            if firstRun && reminder.enabled { try? await reminder.save() }
+    private func goalButton(_ text: String, label: String, step: Double, enabled: Bool) -> some View {
+        Button { hours = min(12, max(0.5, hours + step)) } label: {
+            Text(text).font(.title3)
+                .frame(width: 44, height: 44)
+                .background(Ink.soft, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+    }
+
+    private func save() {
+        guard !saving else { return }
+        switch field {
+        case .name:
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             prefs.foxName = trimmed.isEmpty ? "阿凝" : String(trimmed.prefix(12))
-            prefs.examName = hasExam ? exam : ""
-            prefs.examDateValue = hasExam ? examDate.timeIntervalSince1970 : 0
-            prefs.dailyGoal = daily
-            prefs.goalHours = goalHours
-            prefs.onboarded = true
             dismiss()
+        case .dailyGoal:
+            prefs.dailyGoal = hours
+            dismiss()
+        case .reminder:
+            status = nil
+            saving = true
+            Task {
+                defer { saving = false }
+                do {
+                    try await reminder.save(foxName: prefs.foxName)
+                    dismiss()
+                } catch {
+                    SupportDiagnostics.record("设置每日提醒失败")
+                    status = error.localizedDescription
+                }
+            }
         }
     }
 }
 
-struct PolicyScreen: View {
-    let title: String
-    let document: String
+private struct FeedbackForm: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var draft: FeedbackClient.Draft
+    @Binding var sending: Bool
+    let submitted: () -> Void
+    @State private var failure = false
 
     var body: some View {
-        StudyPage(title, detail: true) {
-            if let url = Bundle.main.url(forResource: document, withExtension: "md"),
-               let markdown = try? String(contentsOf: url, encoding: .utf8) {
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(Array(markdown.split(separator: "\n").dropFirst().enumerated()), id: \.offset) { _, raw in
-                        let line = String(raw)
-                        if line.hasPrefix("#") {
-                            Text(line.drop(while: { $0 == "#" || $0 == " " })).font(.headline)
-                        } else if let styled = try? AttributedString(markdown: line,
-                                         options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                            Text(styled).font(.subheadline)
-                        }
+        VStack(spacing: 12) {
+            Text("反馈与客服").font(.title3.weight(.medium)).accessibilityAddTraits(.isHeader)
+            if let origin = FeedbackClient.origin {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $draft.message)
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 120)
+                        .accessibilityLabel("反馈内容")
+                    if draft.message.isEmpty {
+                        Text("说说你遇到的问题或建议").font(.subheadline).foregroundStyle(Ink.muted)
+                            .padding(8).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-                .studyCard()
-            } else {
-                Text("暂时无法打开文档。").studyCard()
-            }
-        }
-    }
-}
-
-struct FeedbackScreen: View {
-    @State private var feedback = ""
-    @State private var includeDiagnostics = false
-    @State private var sending = false
-    @State private var receipt: String?
-    @State private var failure = false
-    @State private var request: FeedbackClient.Payload?
-
-    var body: some View {
-        StudyPage("反馈与客服", detail: true) {
-            VStack(alignment: .leading, spacing: 12) {
-                if let origin = FeedbackClient.origin {
-                    TextEditor(text: $feedback)
-                        .frame(minHeight: 130)
-                        .accessibilityLabel("反馈内容")
-                    Text("\(feedback.count) / 1000").font(.footnote).foregroundStyle(Ink.muted)
-                    Toggle("附带应用版本和近期异常摘要", isOn: $includeDiagnostics)
-                    Button("提交反馈") { submit(to: origin) }
-                        .buttonStyle(StudyButton())
-                        .disabled(sending || feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || feedback.count > 1000)
-                    if let receipt { Text("反馈已提交 · \(receipt)").font(.footnote) }
-                    if failure { Text("反馈提交未确认，请重试。").foregroundStyle(Ink.accent) }
-                } else {
-                    Text("在线反馈暂未开放。")
+                .padding(6)
+                .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
+                .disabled(sending)
+                if draft.message.utf16.count > FeedbackClient.Draft.maxLength {
+                    Text("反馈最多可填写 1000 字").font(.footnote).foregroundStyle(Ink.accent)
                 }
+                Toggle("附带应用版本和近期异常摘要", isOn: $draft.includeDiagnostics)
+                    .font(.subheadline).frame(minHeight: 44).disabled(sending)
+                if failure {
+                    Text("暂未收到提交确认，内容已保留，可以重试。")
+                        .font(.footnote).foregroundStyle(Ink.accent)
+                }
+                Button(sending ? "正在提交…" : "提交反馈") { submit(to: origin) }
+                    .buttonStyle(StudyButton())
+                    .disabled(sending || !draft.canSubmit)
+            } else {
+                Text("在线反馈暂未开放。")
+                Button("关闭") { dismiss() }.frame(minHeight: 44)
             }
-            .studyCard()
         }
-        .onChange(of: feedback) { _ in request = nil }
-        .onChange(of: includeDiagnostics) { _ in request = nil }
+        .foregroundStyle(Ink.text)
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: 24))
+        .onChange(of: draft.message) { _ in failure = false }
+        .onChange(of: draft.includeDiagnostics) { _ in failure = false }
     }
 
     private func submit(to origin: URL) {
-        let message = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
-        let payload = request ?? FeedbackClient.Payload(message: message, includeDiagnostics: includeDiagnostics)
-        request = payload
+        guard !sending, let payload = draft.payloadForSubmission() else { return }
         sending = true
         failure = false
-        receipt = nil
         Task {
             defer { sending = false }
             do {
-                receipt = try await FeedbackClient.send(payload, to: origin)
-                if request?.id == payload.id {
-                    request = nil
-                    feedback = ""
-                }
+                _ = try await FeedbackClient.send(payload, to: origin)
+                draft = FeedbackClient.Draft()
+                submitted()
             } catch { failure = true }
         }
     }

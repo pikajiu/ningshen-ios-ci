@@ -22,4 +22,17 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.tails, 3)
         XCTAssertEqual(FocusWidgetSnapshot.launchURL?.absoluteString, "ningshen://focus")
     }
+
+    func testWidgetDoesNotReassignYesterdayAfterATimeZoneChange() throws {
+        var east = Calendar(identifier: .gregorian)
+        east.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        var west = east
+        west.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let day = DateComponents(year: 2026, month: 12, day: 1)
+        let recorded = try XCTUnwrap(east.date(from: day))
+        let destination = try XCTUnwrap(west.date(from: day))
+        let snapshot = FocusWidgetSnapshot(minutes: 30, date: recorded, studyDay: day)
+        XCTAssertEqual(snapshot.studyTime(on: destination.addingTimeInterval(-3600), calendar: west), "还没开始")
+        XCTAssertEqual(snapshot.studyTime(on: destination, calendar: west), "30分")
+    }
 }

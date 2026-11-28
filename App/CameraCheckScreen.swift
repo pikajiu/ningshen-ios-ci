@@ -14,6 +14,9 @@ struct CameraCheckScreen: View {
     @State private var decision = FocusClock.Presence.unverified
     @State private var startedAt: TimeInterval = 0
     @State private var transitions: [Transition] = []
+    #if DEBUG
+    private let replayEnabled = FocusPresenceReplay.configured != nil
+    #endif
 
     private struct Transition: Identifiable {
         let id = UUID()
@@ -57,6 +60,7 @@ struct CameraCheckScreen: View {
                 VStack(spacing: 12) {
                     LabeledContent("取帧", value: "\(processedFrames) 张 · \(frameAge)")
                     LabeledContent("画面亮度", value: observation.light.map { String(format: "%.0f / 255", $0) } ?? "—")
+                    LabeledContent("画面明暗差", value: observation.contrast.map { String(format: "%.1f", $0) } ?? "—")
                     LabeledContent("识别到的人脸", value: observation.faceCount.map { String($0) } ?? "—")
                     LabeledContent("亮度基准", value: observation.calibrated ? "已建立" : "未建立")
                     LabeledContent("姿态基准", value: monitor.yawReady ? "已建立" : "建立中")
@@ -103,9 +107,21 @@ struct CameraCheckScreen: View {
             }
         }
         .task(id: run) {
-            guard run != nil else { return }
-            while !Task.isCancelled {
+            guard let id = run else { return }
+            #if DEBUG
+            var replay = FocusPresenceReplay.configured
+            var nextReplayAt = 0.0
+            #endif
+            while run == id && !Task.isCancelled {
                 now = ProcessInfo.processInfo.systemUptime
+                #if DEBUG
+                if now >= nextReplayAt, var sample = replay?.next() {
+                    nextReplayAt = now + 1
+                    sample.capturedAt = sample.reading == .unavailable ? nil : now
+                    accept(sample, for: id)
+                    guard run == id else { return }
+                }
+                #endif
                 decision = monitor.evaluate(observation, at: now)
                 clock.update(at: now, presence: decision)
                 recordTransition()
@@ -121,11 +137,10 @@ struct CameraCheckScreen: View {
                 .accessibilityIdentifier("cameraCheckPreviewTitle")
             ZStack {
                 Color.black
-                if processedFrames > 0 && observation.reading != .unavailable {
-                    CameraCheckPreview(camera: camera, orientation: CameraOrientation.current)
-                        .accessibilityLabel("前置摄像头实时预览")
+                if observation.isFresh(at: ProcessInfo.processInfo.systemUptime) {
+                    previewContent
                 } else {
-                    Text("等待摄像头画面")
+                    Text(previewStatus)
                         .font(.footnote)
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
@@ -137,6 +152,30 @@ struct CameraCheckScreen: View {
             .privacySensitive()
         }
         .studyCard()
+    }
+
+    @ViewBuilder private var previewContent: some View {
+        #if DEBUG
+        if replayEnabled {
+            Text("模拟摄像头取帧")
+                .foregroundStyle(.white)
+                .accessibilityIdentifier("cameraCheckReplayFrame")
+        } else {
+            livePreview
+        }
+        #else
+        livePreview
+        #endif
+    }
+
+    private var livePreview: some View {
+        CameraCheckPreview(camera: camera, orientation: CameraOrientation.current)
+            .accessibilityLabel("前置摄像头实时预览")
+    }
+
+    private var previewStatus: String {
+        if observation.reason == .interrupted { return observation.reason.rawValue }
+        return observation.capturedAt == nil ? "等待摄像头画面" : "摄像头画面已过期"
     }
 
     private var frameAge: String {
@@ -153,7 +192,7 @@ struct CameraCheckScreen: View {
 
     private var qualityLabel: String {
         switch monitor.status {
-        case .good: return "正常"
+        case .good: return decision == .unverified ? "当前画面不足以判定" : "正常"
         case .unseen: return "尚未稳定识别到脸"
         case .flicker: return "识别时有时无"
         case .stalled: return "缺少可信画面"
@@ -180,18 +219,25 @@ struct CameraCheckScreen: View {
         processedFrames = 0
         startedAt = ProcessInfo.processInfo.systemUptime
         transitions = []
+        #if DEBUG
+        if replayEnabled { return }
+        #endif
         camera.start(id: id, orientation: CameraOrientation.current) { sample in
-            guard run == id else { return }
-            if sample == .starting { monitor = PresenceMonitor() }
-            if sample.capturedAt != nil { processedFrames += 1 }
-            observation = sample
-            if sample.reading == .unavailable { stop() }
+            accept(sample, for: id)
         }
+    }
+
+    private func accept(_ sample: FocusCamera.Observation, for id: UUID) {
+        guard run == id else { return }
+        if sample == .starting || sample == .interrupted { monitor = PresenceMonitor() }
+        if sample.capturedAt != nil { processedFrames += 1 }
+        observation = sample
+        if sample.reading == .unavailable { stop() }
     }
 
     private func recordTransition() {
         let timer = clock.showReminder ? "触发提醒" : clock.waiting ? "暂停" : "计时"
-        let reason = observation.reading(at: now) == .unverified && observation.capturedAt.map({ now - $0 >= 2 }) == true
+        let reason = observation.capturedAt.map({ now - $0 >= FocusCamera.Observation.freshnessDuration }) == true
             ? "画面已过期" : observation.reason.rawValue
         let label = "\(decisionLabel) · \(timer) · \(reason)"
         guard transitions.last?.label != label else { return }

@@ -27,6 +27,11 @@ struct FocusScreen: View {
     @State private var settlement: FocusSettlement?
     @State private var saveFailed = false
     @State private var showRewardShop = false
+    @State private var settlementRevealed = false
+    @State private var shownMinutes = 0.0
+    @State private var progressReveal = 0.0
+    @State private var stampScale: CGFloat = 1.7
+    @State private var stampOpacity = 0.0
     @State private var endConfirmation = false
     @State private var countdown = 3
     @State private var nextCountAt: TimeInterval = 0
@@ -65,10 +70,18 @@ struct FocusScreen: View {
                         if let result { summary(result, tablet: tablet, wide: wide, width: geometry.size.width) }
                     case .rest: rest(tablet: tablet, wide: wide, width: geometry.size.width)
                     case .newTail: newTail(tablet: tablet, wide: wide, width: geometry.size.width)
-                    case .memoryCard: MemoryCardScreen(log: log, finish: { dismiss() })
+                    case .memoryCard:
+                        if let result, let settlement {
+                            MemoryCardScreen(artwork: MemoryCardArtwork(
+                                tails: settlement.tailsAfter,
+                                practiceMinutes: log.practice.minutes,
+                                date: result.day(in: log.calendar),
+                                coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament
+                            ), tablet: tablet, wide: wide, finish: { dismiss() })
+                        }
                     }
                 }
-                .frame(maxWidth: wide && stage != .memoryCard
+                .frame(maxWidth: wide
                     ? 1080 : tablet ? (stage == .done || stage == .newTail ? 660 : 620) : 480)
                 .frame(minHeight: max(0, geometry.size.height - 48))
                 .padding(24)
@@ -255,7 +268,9 @@ struct FocusScreen: View {
     }
 
     @ViewBuilder private var cameraBanner: some View {
-        if let hint {
+        if observation.reason == .interrupted {
+            Text("摄像头暂时被系统中断，计时会继续。").font(.footnote).studyCard()
+        } else if let hint {
             HStack {
                 Text(hintText(hint)).font(.footnote)
                 Spacer()
@@ -317,12 +332,43 @@ struct FocusScreen: View {
             }
             .frame(width: wide ? min(360, (width - 48) * 0.33) : nil)
         }
+        .task(id: record.id) { await revealSettlement(record) }
+    }
+
+    @MainActor private func revealSettlement(_ record: StudyRecord) async {
+        guard !settlementRevealed else { return }
+        settlementRevealed = true
+        if reduceMotion {
+            shownMinutes = Double(record.minutes)
+            progressReveal = 1
+            stampScale = 1
+            stampOpacity = 1
+            return
+        }
+
+        withAnimation(.linear(duration: 0.8)) { shownMinutes = Double(record.minutes) }
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeOut(duration: 1.2)) { progressReveal = 1 }
+            guard settlement?.reachedGoal == true else { return }
+            withAnimation(.easeOut(duration: 0.294)) {
+                stampScale = 0.94
+                stampOpacity = 1
+            }
+            try await Task.sleep(for: .milliseconds(294))
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { stampScale = 1 }
+        } catch {
+            progressReveal = 1
+            stampScale = 1
+            stampOpacity = 1
+        }
     }
 
     private func compactSummary(_ record: StudyRecord) -> some View {
         VStack(spacing: 12) {
             if settlement?.reachedGoal == true {
-                Seal(top: "已功", bottom: "毕课").frame(width: 80, height: 80)
+                settlementSeal(size: 80)
                     .accessibilityLabel("功课已毕")
                 Text("今天的目标完成了").font(.footnote).foregroundStyle(Ink.muted)
             } else { fox(size: 80) }
@@ -334,7 +380,8 @@ struct FocusScreen: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("修为 +\(settlement?.gain ?? 0)").fontWeight(.medium)
-                ProgressView(value: tailProgress).tint(Ink.text).accessibilityLabel("当前尾段修为进度")
+                ProgressView(value: progressReveal * tailProgress).tint(Ink.text)
+                    .accessibilityLabel("当前尾段修为进度")
                 Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
             }
             .studyCard()
@@ -345,7 +392,7 @@ struct FocusScreen: View {
     private func tabletSummary(_ record: StudyRecord, foxSize: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: 22) {
-                Seal(top: "已功", bottom: "毕课").frame(width: 96, height: 96)
+                settlementSeal(size: 96)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("功课已毕").font(.system(size: 40, weight: .bold)).tracking(6)
@@ -365,7 +412,7 @@ struct FocusScreen: View {
                     Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
                     GeometryReader { geometry in
                         Capsule().fill(Ink.paper).overlay(alignment: .leading) {
-                            Capsule().fill(Ink.text).frame(width: geometry.size.width * CGFloat(tailProgress))
+                            Capsule().fill(Ink.text).frame(width: geometry.size.width * CGFloat(progressReveal * tailProgress))
                         }
                     }
                     .frame(height: 8)
@@ -388,13 +435,21 @@ struct FocusScreen: View {
 
     private func settlementMinutes(_ record: StudyRecord, tablet: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: tablet ? 10 : 6) {
-            Text("\(record.minutes)")
+            SettlementMinuteCount(minutes: shownMinutes)
                 .font(.system(size: tablet ? 140 : 64, weight: tablet ? .bold : .light))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
             Text("分钟").font(.system(size: tablet ? 26 : 18)).fixedSize()
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(record.minutes) 分钟")
         .accessibilityIdentifier("focusResult")
+    }
+
+    private func settlementSeal(size: CGFloat) -> some View {
+        let reachedGoal = settlement?.reachedGoal == true
+        return Seal(top: "已功", bottom: "毕课").frame(width: size, height: size)
+            .scaleEffect(reachedGoal ? stampScale : 1)
+            .opacity(reachedGoal ? stampOpacity : 1)
     }
 
     private func rewardCard(_ record: StudyRecord, tablet: Bool) -> some View {
@@ -411,8 +466,8 @@ struct FocusScreen: View {
                     if let goal = settlement?.goalStones, goal > 0 {
                         LabeledContent("达成每日目标", value: "+\(goal)")
                     }
-                    if let streak = settlement?.streakStones, streak > 0 {
-                        LabeledContent("连续打卡 \(log.streak) 天", value: "+\(streak)")
+                    if let settlement, settlement.streakStones > 0 {
+                        LabeledContent("连续打卡 \(settlement.streakDays) 天", value: "+\(settlement.streakStones)")
                     }
                 }
                 .font(.footnote).foregroundStyle(Ink.muted)
@@ -452,7 +507,7 @@ struct FocusScreen: View {
                     }
                     .buttonStyle(StudyButton())
                 }
-                ShareLink(item: shareSummary) {
+                ShareLink(item: shareSummary, subject: Text("凝神 · 今日打卡")) {
                     Text("分享今日打卡").frame(maxWidth: .infinity, minHeight: 56)
                         .background(Ink.card, in: Capsule())
                         .overlay(Capsule().strokeBorder(Ink.line))
@@ -468,12 +523,14 @@ struct FocusScreen: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(Ink.card, in: Capsule())
             }
-            ShareLink("分享今日打卡", item: shareSummary).frame(minHeight: 44)
+            ShareLink(item: shareSummary, subject: Text("凝神 · 今日打卡")) {
+                Text("分享今日打卡")
+            }.frame(minHeight: 44)
         }
     }
 
     private var shareSummary: String {
-        "今天和白狐\(prefs.foxName)一起在凝神专注了 \(PracticeRules.duration(log.todayMinutes))。"
+        PracticeRules.checkInShareText(foxName: prefs.foxName, minutes: log.todayMinutes, streak: log.streak)
     }
 
     private var settlementTailLabel: String {
@@ -828,7 +885,7 @@ struct FocusScreen: View {
         cameraRun = id
         camera.start(id: id, orientation: CameraOrientation.current) { sample in
             guard cameraRun == id else { return }
-            if sample == .starting { monitor = PresenceMonitor() }
+            if sample == .starting || sample == .interrupted { monitor = PresenceMonitor() }
             observation = sample
         }
     }
@@ -850,9 +907,11 @@ struct FocusScreen: View {
         StudyAudio.shared.stop()
         StudyAudio.shared.ring(if: prefs.chime)
         UIApplication.shared.isIdleTimerDisabled = false
-        let record = StudyRecord(subject: plan.subject, completedAt: Date(), seconds: Int(clock.focused),
+        let completedAt = Date()
+        let day = log.calendar.dateComponents([.year, .month, .day], from: completedAt)
+        let record = StudyRecord(subject: plan.subject, completedAt: completedAt, seconds: Int(clock.focused),
                                  reminders: clock.reminders, switches: clock.switches,
-                                 distractionSeconds: Int(clock.distractionSeconds))
+                                 distractionSeconds: Int(clock.distractionSeconds), studyDay: day)
         result = record
         stage = .done
         if record.seconds > 0 { save(record) }
@@ -932,6 +991,17 @@ struct FocusScreen: View {
     }
 }
 
+private struct SettlementMinuteCount: View, Animatable {
+    var minutes: Double
+
+    var animatableData: Double {
+        get { minutes }
+        set { minutes = newValue }
+    }
+
+    var body: some View { Text("\(Int(minutes.rounded()))") }
+}
+
 private struct Seal: View {
     let top: String
     let bottom: String
@@ -952,75 +1022,159 @@ private struct Seal: View {
 }
 
 struct MemoryCardScreen: View {
-    @ObservedObject var log: StudyLog
+    let artwork: MemoryCardArtwork
+    let tablet: Bool
+    let wide: Bool
     let finish: () -> Void
-    private var prefs = AppPreferences()
     @State private var photo: UIImage?
+    @State private var saving = false
     @State private var message: String?
 
-    init(log: StudyLog, finish: @escaping () -> Void) {
-        self.log = log
-        self.finish = finish
-    }
-
     var body: some View {
-        VStack(spacing: 16) {
-            card
-            Text("一张纪念卡").font(.title.bold()).tracking(4)
-            Text("每长出一条尾巴，阿凝都会留一张卡。可以存进相册，也可以发给一起备考的人。")
-                .font(.footnote).multilineTextAlignment(.center)
-            if let photo {
-                ShareLink(item: Image(uiImage: photo), preview: SharePreview("修行纪念卡", image: Image(uiImage: photo)))
-                    .frame(minHeight: 44)
-                Button("保存图片") {
-                    PHPhotoLibrary.shared().performChanges({
-                        PHAssetChangeRequest.creationRequestForAsset(from: photo)
-                    }) { success, _ in
-                        DispatchQueue.main.async { message = success ? "已保存到照片" : "保存失败，请检查照片权限。" }
-                    }
-                }.buttonStyle(StudyButton())
-            }
-            Button("完成", action: finish).frame(minHeight: 44)
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 96)) : AnyLayout(VStackLayout(spacing: tablet ? 32 : 22))
+        return layout {
+            preview
+            controls
         }
-        .onAppear(perform: render)
+        .frame(maxWidth: .infinity)
+        .task { if photo == nil { photo = artwork.render() } }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("好", role: .cancel) {}
         }
     }
 
-    private var card: some View {
-        let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
-        let number = String(PracticeRules.names[tails - 1].dropLast())
-        let date = log.calendar.dateComponents([.year, .month, .day], from: .now)
-        return VStack(alignment: .leading, spacing: 10) {
+    private var preview: some View {
+        Group {
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFit()
+                    .accessibilityLabel("修行纪念卡，\(artwork.dateLabel)，\(artwork.caption)")
+                    .accessibilityIdentifier("memoryCardPreview")
+            } else {
+                artwork
+            }
+        }
+        .frame(maxWidth: MemoryCardArtwork.width)
+    }
+
+    private var controls: some View {
+        VStack(alignment: wide ? .leading : .center, spacing: 14) {
+            if tablet {
+                Text("一张纪念卡").font(.title.bold()).tracking(4)
+                Text("每长出一条尾巴，阿凝都会留一张卡。可以存进相册，也可以发给一起备考的人。")
+                    .font(.subheadline).foregroundStyle(Ink.color(0xA99D90))
+                    .multilineTextAlignment(wide ? .leading : .center)
+                    .padding(.bottom, 12)
+            }
+            let actions = wide ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            actions {
+                Button {
+                    guard let photo, !saving else { return }
+                    saving = true
+                    Task { await save(photo) }
+                } label: {
+                    cardAction(saving ? "正在保存" : "保存图片", icon: "arrow.down.to.line")
+                }
+                .buttonStyle(.plain)
+                .disabled(photo == nil || saving)
+                if let photo {
+                    let image = Image(uiImage: photo)
+                    ShareLink(item: image, preview: SharePreview("修行纪念卡", image: image)) {
+                        cardAction("分享", icon: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(saving)
+                }
+            }
+            if photo == nil {
+                Button("重新生成") { photo = artwork.render() }.frame(minHeight: 44)
+            }
+            Button(action: finish) {
+                Text("完成").frame(maxWidth: .infinity, minHeight: 56)
+                    .overlay(Capsule().strokeBorder(Ink.color(0xA99D90)))
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+        }
+        .frame(maxWidth: wide ? 300 : MemoryCardArtwork.width)
+        .foregroundStyle(Ink.color(0xEDE6DA))
+    }
+
+    private func cardAction(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .foregroundStyle(Ink.color(0x2A2521))
+            .background(Ink.color(0xF3EDE3), in: Capsule())
+    }
+
+    @MainActor private func save(_ photo: UIImage) async {
+        defer { saving = false }
+        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited else {
+            message = "没有获得保存权限"
+            return
+        }
+        guard let data = photo.pngData() else {
+            message = "保存失败，请重试"
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, data: data, options: nil)
+            }
+            message = "已保存到相册"
+        } catch {
+            message = "保存失败，请重试"
+        }
+    }
+}
+
+struct MemoryCardArtwork: View {
+    static let width: CGFloat = 330
+    let tails: Int
+    let practiceMinutes: Int
+    let date: Date
+    let coat: String
+    let cushion: String
+    let ornament: String
+
+    private var number: String { String(PracticeRules.names[tails - 1].dropLast()) }
+    var caption: String { "与阿凝静坐\(Int((Double(practiceMinutes) / 60).rounded()))小时，修得第\(number)尾。" }
+    var dateLabel: String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d.%02d.%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                Text(String(format: "%04d.%02d.%02d", date.year ?? 0, date.month ?? 0, date.day ?? 0))
-                    .font(.caption).tracking(1).foregroundStyle(Ink.color(0x6E645B))
+                Text(dateLabel).font(.caption).tracking(1).foregroundStyle(Ink.color(0x6E645B))
                 Spacer()
-                Seal(top: "\(number)得", bottom: "尾第").frame(width: 64, height: 64)
+                Seal(top: "\(number)得", bottom: "尾第").frame(width: 66, height: 66)
                     .accessibilityLabel("得第\(number)尾")
             }
-            AningFox(tails: tails, coat: prefs.coat, cushion: prefs.cushion, ornament: prefs.ornament)
-                .frame(width: 194).frame(maxWidth: .infinity)
-            Text("与阿凝静坐\(Int((Double(log.practice.minutes) / 60).rounded()))小时，修得第\(number)尾。")
-                .font(.system(size: 16, weight: .medium))
-            Divider()
+            AningFox(tails: tails, coat: coat, cushion: cushion, ornament: ornament)
+                .frame(width: 210).frame(maxWidth: .infinity).padding(.top, -14)
+            Text(caption).font(.system(size: 16, weight: .medium)).lineSpacing(4)
+            Rectangle().fill(Ink.color(0xE4DACB)).frame(height: 1).padding(.top, 16)
             HStack {
                 Text("凝神").font(.system(size: 16, weight: .bold)).tracking(4)
                 Spacer()
                 Text("和白狐一起静坐自习").font(.caption2).foregroundStyle(Ink.color(0x6E645B))
-            }
+            }.padding(.top, 12)
         }
         .foregroundStyle(Ink.color(0x2A2521))
-        .padding(24)
+        .padding(.horizontal, 26)
+        .padding(.top, 26)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity)
         .background(Ink.color(0xF3EDE3), in: RoundedRectangle(cornerRadius: 18))
         .environment(\.colorScheme, .light)
     }
 
-    @MainActor private func render() {
-        let renderer = ImageRenderer(content: card.frame(width: 360).environment(\.colorScheme, .light))
+    @MainActor func render() -> UIImage? {
+        let renderer = ImageRenderer(content: frame(width: Self.width).environment(\.colorScheme, .light))
         renderer.scale = 3
-        photo = renderer.uiImage
+        return renderer.uiImage
     }
 }

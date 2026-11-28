@@ -1,7 +1,54 @@
+import AVFoundation
+import UIKit
 import XCTest
 @testable import NingShen
 
 final class PracticeTests: XCTestCase {
+    func testMemoryCardRendersAtExportResolution() throws {
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian)
+            .date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12)))
+        let card = MemoryCardArtwork(tails: 2, practiceMinutes: 120, date: date,
+                                     coat: "snow", cushion: "plain", ornament: "none")
+        XCTAssertEqual(card.dateLabel, "2026.11.28")
+        XCTAssertEqual(card.caption, "与阿凝静坐2小时，修得第二尾。")
+        let image = try XCTUnwrap(card.render())
+        let data = try XCTUnwrap(image.pngData())
+        let decoded = try XCTUnwrap(UIImage(data: data)?.cgImage)
+        XCTAssertEqual(decoded.width, 990)
+        XCTAssertGreaterThan(decoded.height, 900)
+    }
+
+    func testCheckInShareIncludesTheStreakStartingAtTwoDays() {
+        XCTAssertEqual(PracticeRules.checkInShareText(foxName: "阿凝", minutes: 75, streak: 1),
+                       "今天和白狐阿凝一起在凝神专注了 1 小时 15 分。")
+        XCTAssertEqual(PracticeRules.checkInShareText(foxName: "阿凝", minutes: 75, streak: 2),
+                       "今天和白狐阿凝一起在凝神专注了 1 小时 15 分，已连续打卡 2 天。")
+    }
+
+    func testProfileStudyDaysUseDailyTotalsAndExcludeFutureDates() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let today = try XCTUnwrap(log.calendar.date(from: DateComponents(year: 2026, month: 11, day: 28)))
+        let yesterday = try XCTUnwrap(log.calendar.date(byAdding: .day, value: -1, to: today))
+        let tomorrow = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 1, to: today))
+        for (day, minutes) in [(today, 2), (today, 3), (yesterday, 4), (tomorrow, 10)] {
+            try log.save(StudyRecord(subject: "行测", completedAt: day, seconds: minutes * 60, reminders: 0))
+        }
+        XCTAssertEqual(log.studyDays(through: today), 1)
+        XCTAssertEqual(log.studyDays(through: tomorrow), 2)
+    }
+
+    func testReportStreakCountsOnlyConsecutiveStudyDays() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 26)))
+        let leave = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: first))
+        let today = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: first))
+        let totals = [first: 30, leave: 4, today: 5]
+        XCTAssertEqual(ReportRules.streak(totals, today: today, calendar: calendar), 1)
+        XCTAssertEqual(PracticeRules.streak(on: today, dailyMinutes: totals, leave: [leave], calendar: calendar), 2)
+    }
+
     func testWeeklyComparisonExcludesTheRestOfLastWeek() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.firstWeekday = 2
@@ -18,6 +65,32 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual([0, 1, 29, 30, 59, 60, 119, 120].map(ReportRules.heatLevel), [0, 1, 1, 2, 2, 3, 3, 4])
     }
 
+    func testChangingTimeZonePreservesStudyDateLeaveAndGoalReward() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let before = StudyLog(url: url, timeZone: shanghai)
+        let studyDate = DateComponents(year: 2026, month: 12, day: 1)
+        let start = try XCTUnwrap(before.calendar.date(from: studyDate))
+        let initial = StudyRecord(subject: "行测", completedAt: start.addingTimeInterval(1800),
+                                  seconds: 36_000, reminders: 0)
+        XCTAssertEqual(try before.save(initial, dailyGoal: 1).goalStones, 10)
+        let leaveDate = try XCTUnwrap(before.calendar.date(byAdding: .day, value: 1, to: start))
+        XCTAssertTrue(try before.requestLeave(start: leaveDate, days: 1, now: start))
+
+        let after = StudyLog(url: url, timeZone: losAngeles)
+        let day = try XCTUnwrap(after.calendar.date(from: studyDate))
+        let leave = try XCTUnwrap(after.calendar.date(byAdding: .day, value: 1, to: day))
+        XCTAssertEqual(after.calendar.component(.month, from: initial.completedAt), 11)
+        XCTAssertEqual(after.dailyMinutes, [day: 600])
+        XCTAssertEqual(after.practice.leave, [leave])
+        let second = StudyRecord(subject: "行测", completedAt: day.addingTimeInterval(3600),
+                                 seconds: 300, reminders: 0)
+        XCTAssertEqual(try after.save(second, dailyGoal: 1).goalStones, 0)
+        XCTAssertEqual(StudyLog(url: url, timeZone: shanghai).practice.leave, [leaveDate])
+    }
+
     func testLeavePreviewMatchesSavedDatesAndSkipsAnExistingDay() throws {
         let url = temporaryFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -25,7 +98,8 @@ final class PracticeTests: XCTestCase {
         let today = try XCTUnwrap(log.calendar.date(from: DateComponents(year: 2026, month: 11, day: 28)))
         let tomorrow = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 1, to: today))
         let afterTomorrow = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 2, to: today))
-        try log.save(StudyRecord(subject: "行测", completedAt: today, seconds: 108_000, reminders: 0))
+        let yesterday = try XCTUnwrap(log.calendar.date(byAdding: .day, value: -1, to: today))
+        try log.save(StudyRecord(subject: "行测", completedAt: yesterday, seconds: 108_000, reminders: 0))
         XCTAssertTrue(try log.requestLeave(start: tomorrow, days: 1, now: today))
         XCTAssertEqual(log.plannedLeave(start: today, days: 2, now: today), [today, afterTomorrow])
         XCTAssertEqual(log.practice.leave, [tomorrow])
@@ -34,12 +108,96 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(log.availableLeave, 0)
     }
 
+    func testLeaveOnAnAlreadyStudiedDayIsRefundedImmediately() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let today = log.calendar.startOfDay(for: .now)
+        let tomorrow = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 1, to: today))
+        try log.save(StudyRecord(subject: "行测", completedAt: today, seconds: 36_000, reminders: 0))
+
+        XCTAssertTrue(try log.requestLeave(start: today, days: 1, now: today))
+        XCTAssertTrue(log.practice.leave.isEmpty)
+        XCTAssertEqual(log.availableLeave, 1)
+        XCTAssertFalse(try log.requestLeave(start: today, days: 2, now: today))
+        XCTAssertEqual(log.plannedLeave(start: today, days: 2, now: today), [today, tomorrow])
+
+        try log.save(StudyRecord(subject: "英语", completedAt: tomorrow, seconds: 300, reminders: 0))
+        XCTAssertTrue(try log.requestLeave(start: tomorrow, days: 1, now: today))
+        try log.refundStudiedLeave(through: today)
+        XCTAssertEqual(log.practice.leave, [tomorrow])
+        try log.refundStudiedLeave(through: tomorrow)
+        try log.refundStudiedLeave(through: tomorrow)
+        XCTAssertTrue(StudyLog(url: url).practice.leave.isEmpty)
+        XCTAssertEqual(log.availableLeave, 1)
+    }
+
     func testTailThresholdsAndBonuses() {
         XCTAssertEqual(PracticeRules.thresholds(320), [0, 20, 50, 80, 120, 160, 210, 260, 320])
         XCTAssertEqual(PracticeRules.tails(hours: 80, goal: 320), 4)
         XCTAssertEqual(PracticeRules.gain(minutes: 4, goalReached: true, streak: 14), 0)
         XCTAssertEqual(PracticeRules.gain(minutes: 25, goalReached: true, streak: 7), 29)
         XCTAssertEqual(PracticeRules.gain(minutes: 25, goalReached: true, streak: 14), 30)
+    }
+
+    func testNextTailEstimateUsesWholeCalendarDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 20)))
+        let expected = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        XCTAssertEqual(PracticeRules.nextTailDate(hours: 15.1, goal: 320, dailyGoal: 3,
+                                                  from: start, calendar: calendar), expected)
+        XCTAssertNil(PracticeRules.nextTailDate(hours: 15.1, goal: 320, dailyGoal: 0,
+                                               from: start, calendar: calendar))
+        XCTAssertNil(PracticeRules.nextTailDate(hours: 320, goal: 320, dailyGoal: 3,
+                                               from: start, calendar: calendar))
+    }
+
+    func testExamDaySurvivesATimeZoneChangeAndArchiveStartsTheDayAfter() throws {
+        var east = Calendar(identifier: .gregorian)
+        east.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        var west = east
+        west.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let exam = try XCTUnwrap(east.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let key = PracticeRules.dayKey(for: exam, calendar: east)
+        XCTAssertEqual(key, "2026-12-01")
+        let localExam = try XCTUnwrap(PracticeRules.date(forDayKey: key, calendar: west))
+        XCTAssertEqual(west.component(.day, from: localExam), 1)
+        XCTAssertFalse(PracticeRules.canArchive(tails: 8, examDate: localExam,
+                                                on: localExam.addingTimeInterval(3600), calendar: west))
+        let followingDay = try XCTUnwrap(west.date(byAdding: .day, value: 1, to: localExam))
+        XCTAssertTrue(PracticeRules.canArchive(tails: 8, examDate: localExam, on: followingDay, calendar: west))
+        XCTAssertTrue(PracticeRules.canArchive(tails: 9, examDate: nil, on: localExam, calendar: west))
+        XCTAssertNil(PracticeRules.date(forDayKey: "2026-02-31", calendar: west))
+    }
+
+    func testExamGoalUsesLocalCalendarDaysAndAtLeastOneDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let beforeTimeChange = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 23)))
+        let afterTimeChange = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        XCTAssertEqual(PracticeRules.examGoalHours(on: beforeTimeChange, examDate: afterTimeChange,
+                                                    dailyHours: 3.5, calendar: calendar), 7)
+        XCTAssertEqual(PracticeRules.examGoalHours(on: beforeTimeChange, examDate: beforeTimeChange,
+                                                    dailyHours: 3.5, calendar: calendar), 3.5)
+    }
+
+    func testNewPracticeStartUsesTheDayTheGoalIsConfirmedAndPreservesArchive() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let previous = try XCTUnwrap(log.calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let confirmed = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 2, to: previous))
+        try log.setPracticeStart(on: previous)
+        _ = try log.save(StudyRecord(subject: "数学", completedAt: previous, seconds: 600, reminders: 0))
+        try log.archive(name: "阿凝", goal: "数学", goalHours: 10, now: previous)
+        try log.setPracticeStart(on: confirmed)
+
+        let reloaded = StudyLog(url: url)
+        XCTAssertEqual(reloaded.practice.startedDay, "2026-11-03")
+        XCTAssertEqual(reloaded.practice.chapters.first?.startDay, "2026-11-01")
+        XCTAssertEqual(reloaded.practice.chapters.first?.endDay, "2026-11-01")
+        XCTAssertEqual(reloaded.records.count, 1)
     }
 
     func testLegacyRecordSurvivesUpgradeAndSettlementDoesNotRepeatRewards() throws {
@@ -66,6 +224,71 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(StudyLog(url: url).practice.stones, 20)
     }
 
+    func testLegacySnapshotMigrationUsesTheTimeZoneInWhichItWasSaved() throws {
+        struct LegacySnapshot: Encodable {
+            let records: [StudyRecord]
+            let practice = PracticeProgress()
+            let timeZoneIdentifier: String
+        }
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let east = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let west = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = east
+        let completed = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 1)))
+        let record = StudyRecord(subject: "数学", completedAt: completed, seconds: 600, reminders: 0)
+        try JSONEncoder().encode(LegacySnapshot(records: [record], timeZoneIdentifier: east.identifier)).write(to: url)
+
+        let migrated = StudyLog(url: url, timeZone: west)
+        let migratedDay = try XCTUnwrap(migrated.records.first?.studyDay)
+        XCTAssertEqual(migratedDay.year, 2026)
+        XCTAssertEqual(migratedDay.month, 12)
+        XCTAssertEqual(migratedDay.day, 1)
+        let reloaded = StudyLog(url: url, timeZone: east)
+        XCTAssertEqual(reloaded.records.first?.studyDay, migratedDay)
+    }
+
+    func testSettlementKeepsTheStreakAndAwardsTheDailyBonusesOnce() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let first = try XCTUnwrap(log.calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let second = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 1, to: first))
+        func record(on date: Date) -> StudyRecord {
+            StudyRecord(subject: "数学", completedAt: date, seconds: 600, reminders: 0)
+        }
+        let firstSettlement = try log.save(record(on: first), dailyGoal: 0.15)
+        XCTAssertEqual(firstSettlement.streakDays, 1)
+        XCTAssertEqual(firstSettlement.streakStones, 0)
+        let secondSettlement = try log.save(record(on: second), dailyGoal: 0.15)
+        XCTAssertEqual(secondSettlement.streakDays, 2)
+        XCTAssertEqual(secondSettlement.goalStones, 10)
+        XCTAssertEqual(secondSettlement.streakStones, 5)
+        let laterSettlement = try StudyLog(url: url).save(record(on: second), dailyGoal: 0.15)
+        XCTAssertEqual(laterSettlement.streakDays, 2)
+        XCTAssertEqual(laterSettlement.goalStones, 0)
+        XCTAssertEqual(laterSettlement.streakStones, 0)
+    }
+
+    func testShortCompletedSessionWakesFoxWithoutAddingPracticeOrStudyDay() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let first = try XCTUnwrap(log.calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        let today = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 4, to: first))
+        _ = try log.save(StudyRecord(subject: "数学", completedAt: first, seconds: 600, reminders: 0))
+        try log.checkDecay(goalHours: 500, now: today)
+        XCTAssertTrue(log.practice.dimmed)
+        let before = log.practice.minutes
+        let short = try log.save(StudyRecord(subject: "数学", completedAt: today, seconds: 60, reminders: 0))
+        XCTAssertEqual(short.gain, 0)
+        XCTAssertEqual(short.stones, 0)
+        XCTAssertFalse(log.practice.dimmed)
+        XCTAssertEqual(log.practice.minutes, before)
+        XCTAssertEqual(log.studyDays(through: today), 1)
+    }
+
     func testLeaveSkipsIdleDaysAndCanBeCancelledOrRefunded() throws {
         let url = temporaryFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -82,6 +305,35 @@ final class PracticeTests: XCTestCase {
         _ = try log.save(StudyRecord(subject: "行测", completedAt: tomorrow, seconds: 300, reminders: 0))
         XCTAssertTrue(log.practice.leave.isEmpty)
         XCTAssertEqual(log.availableLeave, 1)
+    }
+
+    func testClearingStudyDataResetsRecordsLeaveDecorAndArchivesAfterReload() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        let now = Date()
+        let record = StudyRecord(subject: "数学", completedAt: now, seconds: 36_000, reminders: 1)
+        _ = try log.save(record, dailyGoal: 1)
+        XCTAssertTrue(try log.purchase("蒲团:bamboo", cost: 300))
+        let tomorrow = try XCTUnwrap(log.calendar.date(byAdding: .day, value: 1, to: now))
+        XCTAssertTrue(try log.requestLeave(start: tomorrow, days: 1, now: now))
+        try log.archive(name: "阿凝", goal: "数学", goalHours: 10, now: now)
+        XCTAssertEqual(log.records.count, 1)
+        XCTAssertEqual(log.practice.chapters.count, 1)
+        XCTAssertEqual(log.practice.leave.count, 1)
+        XCTAssertEqual(log.practice.owned.count, 1)
+
+        try log.clear()
+        let reloaded = StudyLog(url: url)
+        XCTAssertFalse(reloaded.loadFailed)
+        XCTAssertTrue(reloaded.records.isEmpty)
+        XCTAssertTrue(reloaded.practice.chapters.isEmpty)
+        XCTAssertTrue(reloaded.practice.leave.isEmpty)
+        XCTAssertTrue(reloaded.practice.owned.isEmpty)
+        XCTAssertEqual(reloaded.practice.minutes, 0)
+        XCTAssertEqual(reloaded.practice.stones, PracticeProgress().stones)
+        XCTAssertNil(reloaded.practice.goalRewardDay)
+        XCTAssertNil(reloaded.practice.streakRewardDay)
     }
 
     func testUnverifiedSamplesResumeTimerWithoutFalsePositive() {
@@ -170,6 +422,24 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(reopened.practice.chapters.first?.goal, "考公")
         XCTAssertEqual(reopened.practice.stones, stones)
         XCTAssertFalse(reopened.practice.dimmed)
+    }
+
+    func testDecorUnlockAndPurchaseRemainAvailableAfterArchiving() throws {
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        try log.save(StudyRecord(subject: "数学", completedAt: .now, seconds: 90_000, reminders: 0), goalHours: 160)
+        XCTAssertEqual(log.unlockedTails(goalHours: 160), 3)
+        XCTAssertTrue(try log.purchase("蒲团:bamboo", cost: 300))
+        try log.archive(name: "阿凝", goal: "备考", goalHours: 160)
+        let reopened = StudyLog(url: url)
+        XCTAssertEqual(reopened.practice.minutes, 0)
+        XCTAssertEqual(reopened.unlockedTails(goalHours: 160), 3)
+        XCTAssertTrue(reopened.practice.owned.contains("蒲团:bamboo"))
+        let chapter = try XCTUnwrap(reopened.practice.chapters.first)
+        XCTAssertEqual(chapter.goalHours, 160)
+        XCTAssertNotNil(chapter.startDay)
+        XCTAssertEqual(chapter.endDay, PracticeRules.dayKey(for: chapter.endedAt, calendar: reopened.calendar))
     }
 
     func testUnseenAndFlickerAreUntrusted() {

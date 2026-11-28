@@ -9,8 +9,33 @@ enum FeedbackClient {
 
         @MainActor init(message: String, includeDiagnostics: Bool) {
             self.message = message
-            appVersion = includeDiagnostics ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil
+            if includeDiagnostics, let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+                appVersion = String((build.map { "\(version) (\($0))" } ?? version).prefix(64))
+            } else {
+                appVersion = nil
+            }
             diagnostics = includeDiagnostics ? SupportDiagnostics.recent : nil
+        }
+    }
+
+    struct Draft {
+        static let maxLength = 1000
+        var message = "" { didSet { if oldValue != message { pending = nil } } }
+        var includeDiagnostics = false { didSet { if oldValue != includeDiagnostics { pending = nil } } }
+        private var pending: Payload?
+
+        var canSubmit: Bool {
+            message.utf16.count <= Self.maxLength && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        @MainActor mutating func payloadForSubmission() -> Payload? {
+            guard canSubmit else { return nil }
+            if let pending { return pending }
+            let payload = Payload(message: message.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  includeDiagnostics: includeDiagnostics)
+            pending = payload
+            return payload
         }
     }
 

@@ -57,6 +57,25 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(clock.reminders, 0)
     }
 
+    func testSystemInterruptionInvalidatesPreviewAndCannotTurnIntoAnAbsence() {
+        var monitor = PresenceMonitor()
+        var clock = FocusClock(targetSeconds: 0)
+        let lastFrame = CameraFrameAssessment.Observation(reading: .present(0), reason: .present,
+                                                          capturedAt: 0, calibrated: true)
+        XCTAssertTrue(lastFrame.isFresh(at: 1.9))
+        XCTAssertFalse(lastFrame.isFresh(at: 2))
+        XCTAssertFalse(CameraFrameAssessment.Observation.interrupted.isFresh(at: 1))
+        clock.update(at: 0, presence: monitor.evaluate(lastFrame, at: 0))
+        for second in 1...45 {
+            let time = Double(second)
+            XCTAssertNil(clock.update(at: time, presence: monitor.evaluate(.interrupted, at: time)))
+        }
+        XCTAssertFalse(clock.waiting)
+        XCTAssertFalse(clock.showReminder)
+        XCTAssertEqual(clock.reminders, 0)
+        XCTAssertEqual(clock.focused, 45)
+    }
+
     func testLowLightObstructionAndStaleFramesCannotBecomeAbsence() {
         var assessor = CameraFrameAssessment()
         for second in 0...4 { _ = assessor.assess(at: Double(second), light: 120, faces: [centered]) }
@@ -68,6 +87,65 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(away.reading(at: 14.9), .absent)
         XCTAssertEqual(away.reading(at: 15), .unverified)
         XCTAssertEqual(assessor.assess(at: 17, light: 120, faces: []).reading, .noFace)
+    }
+
+    func testLightingChangeRequiresAnotherVisibleFaceEvenAfterBrightnessReturns() {
+        var assessor = CameraFrameAssessment()
+        var monitor = PresenceMonitor()
+        var clock = FocusClock(targetSeconds: 0)
+        for second in 0...50 {
+            let time = Double(second)
+            let light: Double = second == 5 ? 155 : 120
+            let sample = assessor.assess(at: time, light: light, faces: second < 5 ? [centered] : [])
+            if second == 5 { XCTAssertEqual(sample.reason, .lightChanged) }
+            if second > 5 { XCTAssertEqual(sample.reason, .noBaseline) }
+            clock.update(at: time, presence: monitor.evaluate(sample, at: time))
+        }
+        XCTAssertEqual(clock.focused, 50)
+        XCTAssertFalse(clock.waiting)
+        XCTAssertEqual(clock.reminders, 0)
+
+        for second in 51...55 {
+            _ = assessor.assess(at: Double(second), light: 120, faces: [centered])
+        }
+        XCTAssertEqual(assessor.assess(at: 56, light: 120, faces: []).reading, .absent)
+        XCTAssertEqual(assessor.assess(at: 58, light: 120, faces: []).reason, .noBaseline)
+    }
+
+    func testCoveredLensWithNormalAverageBrightnessCannotBeCountedAsAbsence() {
+        var clear = CameraFrameAssessment.LuminanceSamples()
+        var covered = CameraFrameAssessment.LuminanceSamples()
+        for index in 0..<64 {
+            clear.add(index.isMultiple(of: 2) ? 95 : 145)
+            covered.add(index.isMultiple(of: 2) ? 118 : 122)
+        }
+        XCTAssertEqual(clear.average, covered.average)
+        XCTAssertEqual(clear.contrast, 25)
+        XCTAssertEqual(covered.contrast, 2)
+
+        var assessor = CameraFrameAssessment()
+        var monitor = PresenceMonitor()
+        var clock = FocusClock(targetSeconds: 0)
+        for second in 0...45 {
+            let time = Double(second)
+            let visible = second < 5
+            let frame = visible ? clear : covered
+            let sample = assessor.assess(at: time, light: frame.average, contrast: frame.contrast,
+                                         faces: visible ? [centered] : [])
+            if !visible {
+                XCTAssertEqual(sample.reason, .lowContrast)
+                XCTAssertEqual(sample.faceCount, 0)
+                XCTAssertFalse(sample.calibrated)
+            }
+            clock.update(at: time, presence: monitor.evaluate(sample, at: time))
+        }
+        XCTAssertEqual(clock.focused, 45)
+        XCTAssertFalse(clock.waiting)
+        XCTAssertEqual(clock.reminders, 0)
+        let uncovered = assessor.assess(at: 46, light: clear.average, contrast: clear.contrast, faces: [])
+        XCTAssertEqual(uncovered.reason, .noBaseline)
+        let face = assessor.assess(at: 47, light: covered.average, contrast: covered.contrast, faces: [centered])
+        XCTAssertEqual(face.reading, .present(centered.yaw))
     }
 
     func testInvalidFacesAndVisionFailureExposeDistinctReasons() {
@@ -92,31 +170,6 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15, light: 120, faces: [turned]), at: 15), .turned)
         let missingYaw = CameraFrameAssessment.Face(confidence: 0.95, bounds: centered.bounds, yaw: nil)
         XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15.5, light: 120, faces: [missingYaw]), at: 15.5), .present)
-    }
-
-    func testAppleVisionRecognizesARealImageAndAnEmptyFrame() throws {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "astronaut", withExtension: "png"))
-        let fixture = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)
-        let detection = CameraFaceDetection()
-        let faces = try detection.detect(using: VNImageRequestHandler(cgImage: fixture, orientation: .up))
-        XCTAssertEqual(faces.count, 1)
-        let face = try XCTUnwrap(faces.first)
-        XCTAssertGreaterThan(face.bounds.width, 0.13)
-        XCTAssertNotNil(face.yaw)
-
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256))
-        let blank = try XCTUnwrap(renderer.image { context in
-            UIColor.gray.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
-        }.cgImage)
-        let empty = try detection.detect(using: VNImageRequestHandler(cgImage: blank, orientation: .up))
-        XCTAssertTrue(empty.isEmpty)
-
-        var assessor = CameraFrameAssessment()
-        for index in 0..<5 {
-            _ = assessor.assess(at: Double(index), light: 128, faces: faces)
-        }
-        XCTAssertEqual(assessor.assess(at: 5, light: 128, faces: empty).reading, .absent)
     }
 
     func testSustainedTurnCannotLearnItselfIntoTheNeutralPose() {

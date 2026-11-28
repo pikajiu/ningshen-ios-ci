@@ -10,7 +10,8 @@ struct AppPreferences: DynamicProperty {
     @AppStorage("dailyGoalHours") var dailyGoal = 4.0
     @AppStorage("goalHours") var goalHours = 500.0
     @AppStorage("examName") var examName = ""
-    @AppStorage("examDate") var examDateValue = 0.0
+    @AppStorage("examDate") private var examDateValue = 0.0
+    @AppStorage("examDay") private var examDay = ""
     @AppStorage("cameraEnabled") var cameraEnabled = true
     @AppStorage("chimeEnabled") var chime = true
     @AppStorage("whiteNoise") var noise = AmbientSound.off
@@ -22,7 +23,19 @@ struct AppPreferences: DynamicProperty {
     @AppStorage("ornament") var ornament = "none"
 
     var subjects: [String] { savedSubjects.split(separator: "\n").map(String.init) }
-    var examDate: Date? { examDateValue == 0 ? nil : Date(timeIntervalSince1970: examDateValue) }
+    var examDate: Date? {
+        PracticeRules.date(forDayKey: examDay, calendar: Calendar(identifier: .gregorian))
+            ?? (examDateValue == 0 ? nil : Date(timeIntervalSince1970: examDateValue))
+    }
+
+    func setExamDate(_ date: Date?) {
+        examDay = date.map { PracticeRules.dayKey(for: $0, calendar: Calendar(identifier: .gregorian)) } ?? ""
+        examDateValue = date?.timeIntervalSince1970 ?? 0
+    }
+
+    func migrateExamDate() {
+        if examDay.isEmpty, let examDate { setExamDate(examDate) }
+    }
 
     func addSubject(_ value: String) {
         let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
@@ -49,7 +62,7 @@ struct AppPreferences: DynamicProperty {
         dailyGoal = 4
         goalHours = 500
         examName = ""
-        examDateValue = 0
+        setExamDate(nil)
         cameraEnabled = true
         chime = true
         noise = .off
