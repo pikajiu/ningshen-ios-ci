@@ -266,11 +266,8 @@ final class NingShenFlowTests: XCTestCase {
         capture("rest-countdown", app)
         if !endRest.isHittable { app.swipeUp() }
         endRest.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["focusResult"].firstMatch.waitForExistence(timeout: 5))
-        if tablet { capture("settlement-tablet-landscape", app) }
-        if !app.buttons["完成"].isHittable { app.swipeUp() }
-        app.buttons["完成"].tap()
         XCTAssertTrue(app.buttons["startFocus"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["focusResult"].firstMatch.exists)
     }
 
     func testReportPeriodsAndSettings() {

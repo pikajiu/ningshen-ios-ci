@@ -634,7 +634,7 @@ struct FocusScreen: View {
             if tablet || !finished {
                 Button {
                     UIApplication.shared.isIdleTimerDisabled = false
-                    stage = .done
+                    dismiss()
                 } label: {
                     Text("提前结束")
                         .frame(maxWidth: .infinity, minHeight: 56)
@@ -812,6 +812,7 @@ struct FocusScreen: View {
 
     private func handlePhase(_ phase: ScenePhase) {
         if stage == .rest {
+            if phase == .active { endRest() }
             UIApplication.shared.isIdleTimerDisabled = phase == .active && !restFinished
             return
         }
@@ -966,7 +967,8 @@ struct FocusScreen: View {
     }
 
     private func endRest() {
-        guard !restFinished else { return }
+        guard stage == .rest, scenePhase == .active, !restFinished,
+              let restUntil, restUntil <= .now else { return }
         restFinished = true
         UIApplication.shared.isIdleTimerDisabled = false
         StudyAudio.shared.ring(if: prefs.chime)
