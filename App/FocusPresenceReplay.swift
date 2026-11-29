@@ -3,12 +3,13 @@ import Foundation
 
 struct FocusPresenceReplay {
     private enum Scenario {
-        case departure, obscuredAfterTurn, stalledThenUnavailable, unavailable(CameraFrameAssessment.Reason)
+        case departure, obscuredAfterTurn, stalledThenUnavailable, systemInterruption
+        case unavailable(CameraFrameAssessment.Reason)
     }
 
     private let scenario: Scenario
     private var second = 0
-    private var manuallyAdvanced = false
+    private var advances = 0
 
     static var configured: Self? {
         switch ProcessInfo.processInfo.environment["NINGSHEN_UI_PRESENCE_REPLAY"] {
@@ -18,11 +19,17 @@ struct FocusPresenceReplay {
         case "camera-unavailable": return Self(scenario: .unavailable(.unavailable))
         case "camera-no-frames": return Self(scenario: .unavailable(.noFrames))
         case "stalled-then-unavailable": return Self(scenario: .stalledThenUnavailable)
+        case "system-interruption": return Self(scenario: .systemInterruption)
         default: return nil
         }
     }
 
-    mutating func advance() { manuallyAdvanced = true }
+    mutating func advance() { advances += 1 }
+
+    var canAdvanceSystemInterruption: Bool {
+        if case .systemInterruption = scenario { return advances < 2 }
+        return false
+    }
 
     var canAdvanceFromPlacementHint: Bool {
         if case .stalledThenUnavailable = scenario { return true }
@@ -32,7 +39,7 @@ struct FocusPresenceReplay {
     mutating func next(waitForAdvance: Bool = false) -> CameraFrameAssessment.Observation {
         defer { second += 1 }
         let time = Double(second)
-        let transition = waitForAdvance ? manuallyAdvanced : second >= 78
+        let transition = waitForAdvance ? advances > 0 : second >= 78
         switch scenario {
         case .departure:
             let away = second >= 16 && !transition
@@ -47,6 +54,10 @@ struct FocusPresenceReplay {
         case .stalledThenUnavailable:
             if transition { return .init(reading: .unavailable, reason: .noFrames, capturedAt: time) }
             return .init(reading: .unverified, reason: .starting, capturedAt: time)
+        case .systemInterruption:
+            if advances == 1 { return .interrupted }
+            return .init(reading: .present(0), reason: .present, capturedAt: time,
+                         light: 125, faceCount: 1, calibrated: true)
         case .unavailable(let reason):
             return .init(reading: .unavailable, reason: reason, capturedAt: time)
         }

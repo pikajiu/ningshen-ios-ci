@@ -89,7 +89,9 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertFalse(transitions.matching(NSPredicate(format: "label ENDSWITH %@", "已手动停止自检"))
             .firstMatch.exists)
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        // The recorded stop below verifies that the app actually entered the background.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.wait(for: .runningForeground, timeout: 15))
         app.activate()
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(preview.exists)
@@ -106,6 +108,32 @@ final class NingShenFlowTests: XCTestCase {
         cameraCheck.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(preview.exists)
+    }
+
+    func testCameraCheckHidesStalePreviewDuringInterruptionAndRecovers() {
+        let app = launchCameraCheck(replay: "system-interruption")
+        app.buttons["开始自检"].tap()
+        let advance = app.buttons["advanceCameraCheckInterruption"]
+        let frame = app.staticTexts["cameraCheckReplayFrame"]
+        let decision = app.staticTexts["cameraCheckDecision"]
+        let reason = app.staticTexts["cameraCheckReason"]
+        XCTAssertTrue(frame.waitForExistence(timeout: 5))
+        XCTAssertEqual(decision.label, "在座")
+
+        advance.tap()
+        let interrupted = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "摄像头暂时被系统中断"), object: reason)
+        XCTAssertEqual(XCTWaiter.wait(for: [interrupted], timeout: 8), .completed)
+        XCTAssertFalse(frame.exists)
+        XCTAssertTrue(app.buttons["停止自检"].exists)
+        XCTAssertEqual(decision.label, "不可信，继续计时")
+
+        advance.tap()
+        XCTAssertTrue(frame.waitForExistence(timeout: 8))
+        XCTAssertEqual(decision.label, "在座")
+        let interruptionEvent = app.staticTexts.matching(identifier: "cameraCheckTransition")
+            .matching(NSPredicate(format: "label ENDSWITH %@", "摄像头暂时被系统中断")).firstMatch
+        XCTAssertTrue(interruptionEvent.exists)
     }
 
     func testCameraCheckFailuresRemovePreviewAndOfferSettingsOnlyForPermission() {

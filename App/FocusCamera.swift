@@ -132,7 +132,7 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
             guard let self, self.runID != nil, !self.session.isInterrupted else { return }
             self.resetAssessment()
             self.publish(.starting)
-            self.startFrameWatchdog()
+            self.startCapture()
         }
     }
 

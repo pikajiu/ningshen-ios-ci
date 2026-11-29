@@ -15,7 +15,7 @@ struct CameraCheckScreen: View {
     @State private var startedAt: TimeInterval = 0
     @State private var transitions: [Transition] = []
     #if DEBUG
-    private let replayEnabled = FocusPresenceReplay.configured != nil
+    @State private var replay = FocusPresenceReplay.configured
     #endif
 
     private struct Transition: Identifiable {
@@ -39,6 +39,13 @@ struct CameraCheckScreen: View {
                 Button("开始自检", action: start).buttonStyle(StudyButton())
             } else {
                 Button("停止自检") { stop(reason: "已手动停止自检") }.buttonStyle(StudyButton())
+                #if DEBUG
+                if replay?.canAdvanceSystemInterruption == true {
+                    Button("推进摄像头中断回放") { replay?.advance() }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("advanceCameraCheckInterruption")
+                }
+                #endif
                 if phase == .active { preview }
             }
             if observation.reason == .permission,
@@ -111,7 +118,6 @@ struct CameraCheckScreen: View {
         .task(id: run) {
             guard let id = run else { return }
             #if DEBUG
-            var replay = FocusPresenceReplay.configured
             var nextReplayAt = 0.0
             #endif
             while run == id && !Task.isCancelled {
@@ -119,7 +125,8 @@ struct CameraCheckScreen: View {
                 #if DEBUG
                 if now >= nextReplayAt, var sample = replay?.next() {
                     nextReplayAt = now + 1
-                    sample.capturedAt = sample.reading == .unavailable ? nil : now
+                    if sample.reading == .unavailable { sample.capturedAt = nil }
+                    else if sample.capturedAt != nil { sample.capturedAt = now }
                     accept(sample, for: id)
                     guard run == id else { return }
                 }
@@ -158,7 +165,7 @@ struct CameraCheckScreen: View {
 
     @ViewBuilder private var previewContent: some View {
         #if DEBUG
-        if replayEnabled {
+        if replay != nil {
             Text("模拟摄像头取帧")
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("cameraCheckReplayFrame")
@@ -224,7 +231,8 @@ struct CameraCheckScreen: View {
         startedAt = ProcessInfo.processInfo.systemUptime
         transitions = []
         #if DEBUG
-        if replayEnabled { return }
+        replay = FocusPresenceReplay.configured
+        if replay != nil { return }
         #endif
         camera.start(id: id, orientation: CameraOrientation.current) { sample in
             accept(sample, for: id)
