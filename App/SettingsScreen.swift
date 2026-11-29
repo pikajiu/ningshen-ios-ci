@@ -75,6 +75,8 @@ struct SettingsScreen: View {
     @ObservedObject var log: StudyLog
     @Environment(\.horizontalSizeClass) private var horizontalSize
     private var prefs = AppPreferences()
+    private static let filingNumber = (Bundle.main.object(forInfoDictionaryKey: "NingShenFilingNumber") as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
     @AppStorage("reminderEnabled") private var reminderEnabled = false
     @AppStorage("reminderTime") private var reminderTime = "19:30"
     @State private var showClear = false
@@ -322,6 +324,23 @@ struct SettingsScreen: View {
                 row("清除全部学习数据").foregroundStyle(Ink.accent)
             }
             .disabled(clearing)
+            if !Self.filingNumber.isEmpty, let lookup = URL(string: "https://beian.miit.gov.cn/") {
+                VStack(spacing: 4) {
+                    Text(Self.filingNumber)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                    Link(destination: lookup) {
+                        Text("工信部备案查询")
+                            .font(.subheadline)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .background(Ink.soft, in: Capsule())
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
         }
     }
 
