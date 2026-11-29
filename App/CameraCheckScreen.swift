@@ -38,7 +38,7 @@ struct CameraCheckScreen: View {
             if run == nil {
                 Button("开始自检", action: start).buttonStyle(StudyButton())
             } else {
-                Button("停止自检", action: stop).buttonStyle(StudyButton())
+                Button("停止自检") { stop(reason: "已手动停止自检") }.buttonStyle(StudyButton())
                 if phase == .active { preview }
             }
             if observation.reason == .permission,
@@ -48,7 +48,8 @@ struct CameraCheckScreen: View {
             }
             if run != nil || processedFrames > 0 || observation.reading == .unavailable {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("当前判定").font(.footnote).foregroundStyle(Ink.muted)
+                    Text(run == nil && observation.reading != .unavailable ? "结束前判定" : "当前判定")
+                        .font(.footnote).foregroundStyle(Ink.muted)
                     Text(decisionLabel).font(.headline)
                         .accessibilityIdentifier("cameraCheckDecision")
                     Text(observation.reason.rawValue)
@@ -89,6 +90,7 @@ struct CameraCheckScreen: View {
                     ForEach(transitions.reversed()) { event in
                         Text("+\(event.seconds) 秒  \(event.label)")
                             .font(.footnote).monospacedDigit()
+                            .accessibilityIdentifier("cameraCheckTransition")
                     }
                     ShareLink(item: transitions.map { "+\($0.seconds) 秒  \($0.label)" }.joined(separator: "\n")) {
                         Label("分享状态记录", systemImage: "square.and.arrow.up")
@@ -97,8 +99,8 @@ struct CameraCheckScreen: View {
                 .studyCard()
             }
         }
-        .onChange(of: phase) { if $0 == .background { stop() } }
-        .onDisappear(perform: stop)
+        .onChange(of: phase) { if $0 == .background { stop(reason: "切至后台，已停止自检") } }
+        .onDisappear { stop() }
         .background {
             GeometryReader { geometry in
                 Color.clear.onChange(of: geometry.size) { _ in
@@ -200,7 +202,9 @@ struct CameraCheckScreen: View {
     }
 
     private var decisionLabel: String {
-        if observation.reading == .unavailable { return "自检未启动" }
+        if observation.reading == .unavailable {
+            return processedFrames > 0 || observation.reason == .noFrames ? "自检已停止" : "自检未启动"
+        }
         switch decision {
         case .unverified: return "不可信，继续计时"
         case .present: return "在座"
@@ -232,24 +236,28 @@ struct CameraCheckScreen: View {
         if sample == .starting || sample == .interrupted { monitor = PresenceMonitor() }
         if sample.capturedAt != nil { processedFrames += 1 }
         observation = sample
-        if sample.reading == .unavailable { stop() }
+        if sample.reading == .unavailable { stop(reason: "\(decisionLabel) · \(sample.reason.rawValue)") }
     }
 
     private func recordTransition() {
         let timer = clock.showReminder ? "触发提醒" : clock.waiting ? "暂停" : "计时"
         let reason = observation.capturedAt.map({ now - $0 >= FocusCamera.Observation.freshnessDuration }) == true
             ? "画面已过期" : observation.reason.rawValue
-        let label = "\(decisionLabel) · \(timer) · \(reason)"
+        appendTransition("\(decisionLabel) · \(timer) · \(reason)", at: now)
+    }
+
+    private func appendTransition(_ label: String, at instant: TimeInterval) {
         guard transitions.last?.label != label else { return }
-        transitions.append(Transition(seconds: Int(max(0, now - startedAt)), label: label))
+        transitions.append(Transition(seconds: Int(max(0, instant - startedAt)), label: label))
         if transitions.count > 24 { transitions.removeFirst() }
     }
 
-    private func stop() {
+    private func stop(reason: String? = nil) {
         guard run != nil else { return }
         run = nil
         clock.pause()
         camera.stop()
+        if let reason { appendTransition(reason, at: ProcessInfo.processInfo.systemUptime) }
     }
 }
 

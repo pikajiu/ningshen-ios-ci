@@ -80,15 +80,22 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(preview.exists)
         XCTAssertFalse(frame.exists)
+        let transitions = app.staticTexts.matching(identifier: "cameraCheckTransition")
+        XCTAssertTrue(transitions.matching(NSPredicate(format: "label ENDSWITH %@", "已手动停止自检"))
+            .firstMatch.exists)
 
         start.tap()
         XCTAssertTrue(frame.waitForExistence(timeout: 5))
+        XCTAssertFalse(transitions.matching(NSPredicate(format: "label ENDSWITH %@", "已手动停止自检"))
+            .firstMatch.exists)
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
         app.activate()
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(preview.exists)
         XCTAssertFalse(frame.exists)
+        XCTAssertTrue(transitions.matching(NSPredicate(format: "label ENDSWITH %@", "切至后台，已停止自检"))
+            .firstMatch.exists)
 
         start.tap()
         XCTAssertTrue(frame.waitForExistence(timeout: 5))
@@ -116,6 +123,10 @@ final class NingShenFlowTests: XCTestCase {
             XCTAssertTrue(start.exists)
             XCTAssertFalse(app.staticTexts["cameraCheckPreviewTitle"].exists)
             XCTAssertEqual(app.descendants(matching: .any)["openCameraCheckSettings"].firstMatch.exists, offersSettings)
+            let transition = app.staticTexts.matching(identifier: "cameraCheckTransition")
+                .matching(NSPredicate(format: "label ENDSWITH %@", expectedReason)).firstMatch
+            XCTAssertTrue(transition.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["分享状态记录"].exists)
             app.terminate()
         }
     }
