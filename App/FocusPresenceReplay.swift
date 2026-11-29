@@ -3,7 +3,7 @@ import Foundation
 
 struct FocusPresenceReplay {
     private enum Scenario {
-        case departure, obscuredAfterTurn, unavailable(CameraFrameAssessment.Reason)
+        case departure, obscuredAfterTurn, stalledThenUnavailable, unavailable(CameraFrameAssessment.Reason)
     }
 
     private let scenario: Scenario
@@ -17,11 +17,17 @@ struct FocusPresenceReplay {
         case "permission-denied": return Self(scenario: .unavailable(.permission))
         case "camera-unavailable": return Self(scenario: .unavailable(.unavailable))
         case "camera-no-frames": return Self(scenario: .unavailable(.noFrames))
+        case "stalled-then-unavailable": return Self(scenario: .stalledThenUnavailable)
         default: return nil
         }
     }
 
     mutating func advance() { manuallyAdvanced = true }
+
+    var canAdvanceFromPlacementHint: Bool {
+        if case .stalledThenUnavailable = scenario { return true }
+        return false
+    }
 
     mutating func next(waitForAdvance: Bool = false) -> CameraFrameAssessment.Observation {
         defer { second += 1 }
@@ -38,6 +44,9 @@ struct FocusPresenceReplay {
             }
             return .init(reading: .present(second >= 16 ? 55 : 0), reason: .present,
                          capturedAt: time, light: 125, faceCount: 1, calibrated: true)
+        case .stalledThenUnavailable:
+            if transition { return .init(reading: .unavailable, reason: .noFrames, capturedAt: time) }
+            return .init(reading: .unverified, reason: .starting, capturedAt: time)
         case .unavailable(let reason):
             return .init(reading: .unavailable, reason: reason, capturedAt: time)
         }

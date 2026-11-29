@@ -27,13 +27,20 @@ final class NingShenFlowTests: XCTestCase {
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "YES", "-minutes", "0"]
         for (scenario, expectedText, offersSettings) in [
             ("permission-denied", "摄像头没开", true),
-            ("camera-unavailable", "阿凝暂时看不清", false)
+            ("camera-unavailable", "阿凝暂时看不清", false),
+            ("stalled-then-unavailable", "阿凝暂时看不清", false)
         ] {
             app.launchEnvironment["NINGSHEN_UI_PRESENCE_REPLAY"] = scenario
             app.launch()
             app.buttons["startFocus"].tap()
+            let placementHint = app.staticTexts["focusCameraPlacementHint"]
+            if scenario == "stalled-then-unavailable" {
+                XCTAssertTrue(placementHint.waitForExistence(timeout: 25))
+                app.buttons["advanceFocusCameraReplay"].tap()
+            }
             let fallback = app.staticTexts["focusCameraFallback"]
             XCTAssertTrue(fallback.waitForExistence(timeout: 12))
+            XCTAssertFalse(placementHint.exists)
             XCTAssertTrue(fallback.label.contains(expectedText))
             XCTAssertTrue(app.staticTexts["仅计时模式"].exists)
             XCTAssertEqual(app.descendants(matching: .any)["openFocusCameraSettings"].firstMatch.exists, offersSettings)

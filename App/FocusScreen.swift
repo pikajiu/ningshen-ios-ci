@@ -136,8 +136,9 @@ struct FocusScreen: View {
         }
         #if DEBUG
         .overlay(alignment: .topTrailing) {
-            if stage == .focus, clock.showReminder, replay != nil {
-                Button("推进摄像头回放") { replay?.advance() }
+            if stage == .focus, let replay,
+               clock.showReminder || (hint != nil && replay.canAdvanceFromPlacementHint && reading != .unavailable) {
+                Button("推进摄像头回放") { self.replay?.advance() }
                     .padding(12)
                     .background(Ink.card, in: Capsule())
                     .accessibilityIdentifier("advanceFocusCameraReplay")
@@ -285,12 +286,6 @@ struct FocusScreen: View {
     @ViewBuilder private var cameraBanner: some View {
         if observation.reason == .interrupted {
             Text("摄像头暂时被系统中断，计时会继续。").font(.footnote).studyCard()
-        } else if let hint {
-            HStack {
-                Text(hintText(hint)).font(.footnote)
-                Spacer()
-                Button("知道了") { self.hint = nil; wake() }.frame(minHeight: 44)
-            }.studyCard()
         } else if reading == .unavailable {
             let needsPermission = observation.reason == .permission
             HStack {
@@ -302,6 +297,13 @@ struct FocusScreen: View {
                     Link("去开启", destination: settings).frame(minHeight: 44)
                         .accessibilityIdentifier("openFocusCameraSettings")
                 }
+            }.studyCard()
+        } else if let hint {
+            HStack {
+                Text(hintText(hint)).font(.footnote)
+                    .accessibilityIdentifier("focusCameraPlacementHint")
+                Spacer()
+                Button("知道了") { self.hint = nil; wake() }.frame(minHeight: 44)
             }.studyCard()
         }
     }
@@ -784,9 +786,9 @@ struct FocusScreen: View {
 
     private func hintText(_ hint: PresenceQuality.Status) -> String {
         switch hint {
-        case .unseen: return "阿凝还看不清你，请把手机正对自己。"
-        case .flicker: return "画面里的脸时有时无，请把手机放稳。"
-        case .stalled: return "识别暂时不稳定，计时会继续。"
+        case .unseen: return "阿凝还没看到你，把屏幕往正前方挪一点，让脸露出来"
+        case .flicker: return "阿凝有点看不清你，屏幕正对脸会更准"
+        case .stalled: return "阿凝暂时看不到画面，这段先照常计时"
         case .good: return ""
         }
     }
@@ -900,7 +902,7 @@ struct FocusScreen: View {
         guard now - monitor.since >= 5 else { return }
         if status == .good { hint = nil; return }
         let shown = hintHistory[status, default: []]
-        if hint != status && shown.count < 2 && (shown.last.map { now - $0 >= 180 } ?? true) {
+        if hint == nil && shown.count < 2 && (shown.last.map { now - $0 >= 180 } ?? true) {
             hint = status
             hintHistory[status, default: []].append(now)
             wake()
