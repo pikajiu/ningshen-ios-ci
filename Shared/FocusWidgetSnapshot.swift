@@ -3,7 +3,6 @@ import Foundation
 struct FocusWidgetSnapshot: Codable, Equatable {
     static let kind = "NingShenFocus"
     static let launchURL = URL(string: "ningshen://focus")
-    private static let group = "group.com.pikajiu.ningshen.ios"
     private static let filename = "focus-widget.json"
 
     var minutes = 0
@@ -28,7 +27,9 @@ struct FocusWidgetSnapshot: Codable, Equatable {
     }
 
     static var containerURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "NingShenAppGroup") as? String,
+              group.hasPrefix("group.") else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
 
     private static var url: URL? { containerURL?.appendingPathComponent(filename) }

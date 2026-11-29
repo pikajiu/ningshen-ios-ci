@@ -3,6 +3,8 @@ import XCTest
 
 final class WidgetSnapshotTests: XCTestCase {
     func testSnapshotRoundTripsThroughTheEntitledAppGroup() throws {
+        let group = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NingShenAppGroup") as? String)
+        XCTAssertTrue(group.hasPrefix("group."))
         let container = try XCTUnwrap(FocusWidgetSnapshot.containerURL)
         let path = container.appendingPathComponent("focus-test-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: path) }

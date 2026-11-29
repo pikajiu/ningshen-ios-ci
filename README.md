@@ -10,6 +10,7 @@ SwiftUI 工程，最低支持 iOS 16。适配 iPhone 和 iPad。iOS 旧版的本
 - GitHub Actions 的 **Build iPhone IPA** 使用公开仓库的标准 macOS 构建机。**NingShen-iPhone** 包含未签名的真机 IPA，**NingShen-iPhone-Simulator-Tests** 和 **NingShen-iPad-Simulator-Tests** 包含各自的测试结果和截图。构建产物保留 1 天。
 - 真机覆盖安装时，沿用原来的签名账号和签名后 Bundle ID。小组件的学习进度共享依赖主应用和小组件签名配置中的同一个 App Group。
 - 验收小组件进度时，检查安装后主应用和小组件都保留 `com.apple.security.application-groups` 权限。当前免费签名的真机安装包缺少该权限，完成学习后的小组件进度同步需用包含该权限的包验证。
+- 用 Xcode 签名时，在项目级构建设置 `NINGSHEN_APP_GROUP` 填入该团队获准使用的 App Group，并将同一组分配给主应用和小组件的 App ID。工程使用这个值生成两个目标的权限和运行时配置。授权安装后，先添加小组件，再完成一次有效专注，核对桌面显示的时长与应用首页一致。
 - 正式开放在线反馈时，通过构建配置提供 `NINGSHEN_FEEDBACK_ORIGIN`，值为反馈服务的 HTTPS 源地址。留空时应用显示「在线反馈暂未开放」，与鸿蒙源工程当前的默认配置一致。
 
 ## 验收

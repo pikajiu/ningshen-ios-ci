@@ -2,6 +2,9 @@ name: NingShen
 options:
   deploymentTarget:
     iOS: "16.0"
+settings:
+  base:
+    NINGSHEN_APP_GROUP: group.com.pikajiu.ningshen.ios
 targets:
   NingShen:
     type: application
@@ -21,6 +24,7 @@ targets:
         NSCameraUsageDescription: 专注和摄像头自检时使用前置摄像头判断你是否在座。画面只在设备上分析，不保存。
         NSPhotoLibraryAddUsageDescription: 你点击保存图片后，凝神会把这张修行纪念卡存入照片。
         NingShenFeedbackOrigin: $(NINGSHEN_FEEDBACK_ORIGIN)
+        NingShenAppGroup: $(NINGSHEN_APP_GROUP)
         CFBundleURLTypes:
           - CFBundleURLName: com.pikajiu.ningshen.ios.focus
             CFBundleURLSchemes: [ningshen]
@@ -34,7 +38,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "16"
+        CURRENT_PROJECT_VERSION: "17"
   NingShenWidget:
     type: app-extension
     platform: iOS
@@ -45,6 +49,7 @@ targets:
         CFBundleDisplayName: 凝神专注
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NingShenAppGroup: $(NINGSHEN_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
@@ -55,7 +60,7 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "16"
+        CURRENT_PROJECT_VERSION: "17"
   NingShenTests:
     type: bundle.unit-test
     platform: iOS
