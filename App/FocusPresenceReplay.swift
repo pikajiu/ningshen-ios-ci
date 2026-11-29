@@ -8,6 +8,7 @@ struct FocusPresenceReplay {
 
     private let scenario: Scenario
     private var second = 0
+    private var manuallyAdvanced = false
 
     static var configured: Self? {
         switch ProcessInfo.processInfo.environment["NINGSHEN_UI_PRESENCE_REPLAY"] {
@@ -20,16 +21,19 @@ struct FocusPresenceReplay {
         }
     }
 
-    mutating func next() -> CameraFrameAssessment.Observation {
+    mutating func advance() { manuallyAdvanced = true }
+
+    mutating func next(waitForAdvance: Bool = false) -> CameraFrameAssessment.Observation {
         defer { second += 1 }
         let time = Double(second)
+        let transition = waitForAdvance ? manuallyAdvanced : second >= 78
         switch scenario {
         case .departure:
-            let away = (16..<78).contains(second)
+            let away = second >= 16 && !transition
             return .init(reading: away ? .absent : .present(0), reason: away ? .absent : .present,
                          capturedAt: time, light: 125, faceCount: away ? 0 : 1, calibrated: true)
         case .obscuredAfterTurn:
-            if second >= 78 {
+            if transition {
                 return .init(reading: .unverified, reason: .poorLighting, capturedAt: time, light: 12)
             }
             return .init(reading: .present(second >= 16 ? 55 : 0), reason: .present,

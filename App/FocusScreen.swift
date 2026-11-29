@@ -133,6 +133,16 @@ struct FocusScreen: View {
                     .allowsHitTesting(false)
             }
         }
+        #if DEBUG
+        .overlay(alignment: .topTrailing) {
+            if stage == .focus, clock.showReminder, replay != nil {
+                Button("推进摄像头回放") { replay?.advance() }
+                    .padding(12)
+                    .background(Ink.card, in: Capsule())
+                    .accessibilityIdentifier("advanceFocusCameraReplay")
+            }
+        }
+        #endif
         .interactiveDismissDisabled()
         .onAppear(perform: start)
         .onDisappear {
@@ -837,7 +847,7 @@ struct FocusScreen: View {
         }
         var cameraTime = now
         #if DEBUG
-        if let frame = replay?.next() {
+        if let frame = replay?.next(waitForAdvance: true) {
             observation = frame
             cameraTime = frame.capturedAt ?? now
         }

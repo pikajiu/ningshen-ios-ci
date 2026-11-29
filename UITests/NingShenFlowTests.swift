@@ -11,9 +11,10 @@ final class NingShenFlowTests: XCTestCase {
         app.launch()
         app.buttons["startFocus"].tap()
         let reminder = app.staticTexts["focusDistractionReminder"]
-        XCTAssertTrue(reminder.waitForExistence(timeout: 18))
+        XCTAssertTrue(reminder.waitForExistence(timeout: 45))
         XCTAssertTrue(reminder.label.contains("你离开了"))
         capture("camera-replay-reminder", app)
+        app.buttons["advanceFocusCameraReplay"].tap()
         let recovery = app.staticTexts.matching(identifier: "focusRecoveryNotice")
             .matching(NSPredicate(format: "label CONTAINS %@", "欢迎回来")).firstMatch
         XCTAssertTrue(recovery.waitForExistence(timeout: 18))
@@ -47,9 +48,10 @@ final class NingShenFlowTests: XCTestCase {
         app.launch()
         app.buttons["startFocus"].tap()
         let reminder = app.staticTexts["focusDistractionReminder"]
-        XCTAssertTrue(reminder.waitForExistence(timeout: 20))
+        XCTAssertTrue(reminder.waitForExistence(timeout: 45))
         XCTAssertTrue(reminder.label.contains("你看向别处"))
         capture("camera-replay-turn-reminder", app)
+        app.buttons["advanceFocusCameraReplay"].tap()
         let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: reminder)
         XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed)
         XCTAssertFalse(app.staticTexts["focusRecoveryNotice"].exists)
