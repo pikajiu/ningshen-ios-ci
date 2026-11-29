@@ -33,6 +33,7 @@ struct FocusScreen: View {
     @State private var stampScale: CGFloat = 1.7
     @State private var stampOpacity = 0.0
     @State private var endConfirmation = false
+    @State private var preparingCamera = true
     @State private var countdown = 3
     @State private var nextCountAt: TimeInterval = 0
     @State private var lastTouch: TimeInterval = 0
@@ -153,6 +154,7 @@ struct FocusScreen: View {
         }
         .onChange(of: scenePhase, perform: handlePhase)
         .task {
+            await prepareCamera()
             while !Task.isCancelled {
                 tick()
                 do { try await Task.sleep(for: .milliseconds(200)) }
@@ -200,7 +202,10 @@ struct FocusScreen: View {
             Spacer(minLength: 16)
             if countdown > 0 {
                 VStack(spacing: 16) {
-                    Text("\(countdown)").font(.system(size: 88, weight: .light)).monospacedDigit()
+                    Text("\(countdown)")
+                        .font(.system(size: 88, weight: .light)).monospacedDigit()
+                        .opacity(preparingCamera ? 0 : 1)
+                        .accessibilityHidden(preparingCamera)
                     Text("坐好，马上开始").font(.subheadline).foregroundStyle(Ink.muted)
                 }
                 .frame(minHeight: tablet ? 460 : 330)
@@ -790,6 +795,18 @@ struct FocusScreen: View {
         guard stage == .focus, scenePhase == .active else { return }
         UIApplication.shared.isIdleTimerDisabled = true
         wake()
+    }
+
+    @MainActor private func prepareCamera() async {
+        guard preparingCamera else { return }
+        #if DEBUG
+        let needsPermission = plan.cameraEnabled && replay == nil
+        #else
+        let needsPermission = plan.cameraEnabled
+        #endif
+        if needsPermission { await FocusCamera.requestPermissionIfNeeded() }
+        guard !Task.isCancelled else { return }
+        preparingCamera = false
         nextCountAt = ProcessInfo.processInfo.systemUptime + 1
     }
 
@@ -828,7 +845,7 @@ struct FocusScreen: View {
     }
 
     private func tick() {
-        guard scenePhase == .active, stage == .focus, !endConfirmation else { return }
+        guard scenePhase == .active, stage == .focus, !preparingCamera, !endConfirmation else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if notice != nil && now >= noticeUntil { notice = nil }
         if countdown > 0 {

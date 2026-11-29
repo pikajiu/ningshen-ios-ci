@@ -64,6 +64,11 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         if layer.session !== session { layer.session = session }
     }
 
+    static func requestPermissionIfNeeded() async {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else { return }
+        _ = await AVCaptureDevice.requestAccess(for: .video)
+    }
+
     func start(id: UUID, orientation: AVCaptureVideoOrientation, receive: @escaping (Observation) -> Void) {
         queue.async {
             self.runID = id
