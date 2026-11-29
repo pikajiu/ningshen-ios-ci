@@ -175,7 +175,13 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
         capture("02-focus", app)
         stop.press(forDuration: 1.7)
-        app.alerts.buttons["结束本次"].tap()
+        let keepGoing = app.buttons["再坚持一下"]
+        XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
+        capture("02-focus-end-confirmation", app)
+        keepGoing.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.press(forDuration: 1.7)
+        app.buttons["结束本次"].tap()
         XCTAssertTrue(start.waitForExistence(timeout: 8))
     }
 
@@ -214,7 +220,7 @@ final class NingShenFlowTests: XCTestCase {
         let stop = app.buttons["holdToStop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         stop.press(forDuration: 1.7)
-        app.alerts.buttons["结束本次"].tap()
+        app.buttons["结束本次"].tap()
 
         XCTAssertTrue(app.staticTexts["这一周"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["studyPageBack"].exists)
@@ -238,8 +244,14 @@ final class NingShenFlowTests: XCTestCase {
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "1", "-breakMinutes", "5"]
         app.launch()
         app.buttons["startFocus"].tap()
-        XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 12))
+        let stop = app.buttons["holdToStop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
+        stop.press(forDuration: 1.7)
+        let keepGoing = app.buttons["再坚持一下"]
+        XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["focusResult"].firstMatch.waitForExistence(timeout: 120))
+        XCTAssertFalse(keepGoing.exists)
         capture("03-settlement", app)
         if tablet {
             XCTAssertTrue(app.staticTexts["功课已毕"].exists)

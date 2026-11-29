@@ -89,8 +89,14 @@ struct FocusScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
+            .accessibilityHidden(stage == .focus && endConfirmation)
             .onChange(of: geometry.size) { _ in
                 camera.setOrientation(CameraOrientation.current)
+            }
+            .overlay {
+                if stage == .focus && endConfirmation {
+                    endDialog(width: min(geometry.size.width * 0.86, 420))
+                }
             }
         }
         .background((nightStage ? Ink.color(0x181614) : Ink.paper).ignoresSafeArea())
@@ -114,7 +120,7 @@ struct FocusScreen: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if clock.showReminder && stage == .focus {
+            if clock.showReminder && stage == .focus && !endConfirmation {
                 ZStack(alignment: .bottom) {
                     Color.black.opacity(0.48).ignoresSafeArea()
                         .accessibilityHidden(true)
@@ -136,7 +142,7 @@ struct FocusScreen: View {
         }
         #if DEBUG
         .overlay(alignment: .topTrailing) {
-            if stage == .focus, let replay,
+            if stage == .focus, !endConfirmation, let replay,
                clock.showReminder || (hint != nil && replay.canAdvanceFromPlacementHint && reading != .unavailable) {
                 Button("推进摄像头回放") { self.replay?.advance() }
                     .padding(12)
@@ -169,13 +175,37 @@ struct FocusScreen: View {
             }
         }
         .onChange(of: clock.showReminder) { if $0 { UINotificationFeedbackGenerator().notificationOccurred(.warning) } }
-        .alert("现在就结束吗？", isPresented: $endConfirmation) {
-            Button("再坚持一下", role: .cancel, action: wake)
-            Button("结束本次", role: .destructive) { dismiss() }
-        } message: { Text("不满 5 分钟的专注不会计入修为") }
     }
 
     private var nightStage: Bool { stage == .focus || stage == .newTail || stage == .memoryCard }
+
+    private func endDialog(width: CGFloat) -> some View {
+        ZStack {
+            Ink.color(0x060403).opacity(0.64).ignoresSafeArea().accessibilityHidden(true)
+            VStack(spacing: 18) {
+                Text("现在就结束吗？")
+                    .font(.title2)
+                    .accessibilityAddTraits(.isHeader)
+                Text("不满 5 分钟的专注\n不会计入修为")
+                    .font(.body)
+                    .foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(.center)
+                Button("再坚持一下", action: continueFocus).buttonStyle(StudyButton())
+                Button {
+                    dismiss()
+                } label: {
+                    Text("结束本次").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(24)
+            .frame(width: width)
+            .foregroundStyle(Ink.text)
+            .background(Ink.paper, in: RoundedRectangle(cornerRadius: 24))
+            .environment(\.colorScheme, normalAppearance)
+            .accessibilityAction(.escape) { continueFocus() }
+        }
+    }
 
     private func timer(tablet: Bool, wide: Bool) -> some View {
         VStack(spacing: 14) {
@@ -848,7 +878,7 @@ struct FocusScreen: View {
     }
 
     private func tick() {
-        guard scenePhase == .active, stage == .focus, !preparingCamera, !endConfirmation else { return }
+        guard scenePhase == .active, stage == .focus, !preparingCamera else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if notice != nil && now >= noticeUntil { notice = nil }
         if countdown > 0 {
@@ -885,7 +915,7 @@ struct FocusScreen: View {
             wake()
         }
         if clock.finished { finish() }
-        else if !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
+        else if !endConfirmation && !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
     }
 
     private func displayNotice(_ message: String) {
@@ -987,11 +1017,16 @@ struct FocusScreen: View {
     private func requestEnd() {
         wake()
         if clock.focused < 300 {
-            clock.pause()
+            clock.dismissReminder()
             endConfirmation = true
         } else {
             finish()
         }
+    }
+
+    private func continueFocus() {
+        endConfirmation = false
+        wake()
     }
 
     private func wake() {
