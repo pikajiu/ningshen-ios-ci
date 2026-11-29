@@ -212,25 +212,36 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(uniform.reason, .lowContrast)
     }
 
-    func testSustainedTurnCannotLearnItselfIntoTheNeutralPose() {
+    func testTrustedTurnRemindsBeforeTheRollingBaselineAdapts() {
         var assessor = CameraFrameAssessment()
         var monitor = PresenceMonitor()
         var clock = FocusClock(targetSeconds: 0)
         let turned = CameraFrameAssessment.Face(confidence: 0.95, bounds: centered.bounds, yaw: 65)
-        for index in 0...56 {
+        for index in 0...220 {
             let time = Double(index)
-            let face = index < 15 ? centered : turned
+            let face = index < 180 ? centered : turned
             let sample = assessor.assess(at: time, light: 120, faces: [face])
             clock.update(at: time, presence: monitor.evaluate(sample, at: time))
-            if index == 35 { XCTAssertTrue(clock.waiting) }
+            if index == 199 { XCTAssertFalse(clock.waiting) }
+            if index == 200 { XCTAssertTrue(clock.waiting) }
         }
         XCTAssertEqual(monitor.yawReference, 12)
         XCTAssertTrue(clock.showReminder)
         XCTAssertEqual(clock.interruptionKind, .turned)
-        clock.markFalseAlarm()
-        monitor.resetYaw()
+        for index in 221...269 {
+            let time = Double(index)
+            let sample = assessor.assess(at: time, light: 120, faces: [turned])
+            XCTAssertNil(clock.update(at: time, presence: monitor.evaluate(sample, at: time)))
+        }
+        XCTAssertEqual(monitor.yawReference, 38.5)
+        let sample = assessor.assess(at: 270, light: 120, faces: [turned])
+        XCTAssertEqual(clock.update(at: 270, presence: monitor.evaluate(sample, at: 270)),
+                       .init(kind: .turned, seconds: 90))
+        XCTAssertEqual(monitor.yawReference, 65)
+        XCTAssertFalse(clock.waiting)
         XCTAssertFalse(clock.showReminder)
+        XCTAssertEqual(clock.reminders, 1)
+        monitor.resetYaw()
         XCTAssertFalse(monitor.yawReady)
-        XCTAssertEqual(clock.reminders, 0)
     }
 }

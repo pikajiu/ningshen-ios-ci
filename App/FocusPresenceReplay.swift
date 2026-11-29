@@ -49,7 +49,7 @@ struct FocusPresenceReplay {
             if transition {
                 return .init(reading: .unverified, reason: .poorLighting, capturedAt: time, light: 12)
             }
-            return .init(reading: .present(second >= 16 ? 55 : 0), reason: .present,
+            return .init(reading: .present(second >= 60 ? 55 : 0), reason: .present,
                          capturedAt: time, light: 125, faceCount: 1, calibrated: true)
         case .stalledThenUnavailable:
             if transition { return .init(reading: .unavailable, reason: .noFrames, capturedAt: time) }

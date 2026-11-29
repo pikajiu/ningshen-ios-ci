@@ -32,20 +32,18 @@ struct YawBaseline {
     private(set) var reference: Double?
     var ready: Bool { reference != nil }
 
-    mutating func turned(yaw: Double) -> Bool {
-        guard yaw.isFinite else { return false }
-        if isTurned(yaw) { return true }
+    mutating func record(_ yaw: Double) {
+        guard yaw.isFinite else { return }
         samples.append(yaw)
         if samples.count > 180 { samples.removeFirst() }
         if samples.count >= 15 {
             let sorted = samples.sorted()
             reference = (sorted[sorted.count / 2] + sorted[(sorted.count - 1) / 2]) / 2
         }
-        return false
     }
 
     func isTurned(_ yaw: Double) -> Bool {
-        reference.map { abs(yaw - $0) > 40 } ?? false
+        yaw.isFinite && (reference.map { abs(yaw - $0) > 40 } ?? false)
     }
 }
 
@@ -62,13 +60,19 @@ struct PresenceMonitor {
 
     mutating func evaluate(_ observation: CameraFrameAssessment.Observation, at now: TimeInterval) -> FocusClock.Presence {
         let reading = observation.reading(at: now)
+        let turned: Bool
+        if case .present(let pose) = reading, let pose {
+            turned = yaw.isTurned(pose)
+        } else {
+            turned = false
+        }
         if now - sampledAt >= 1, reading != .unavailable {
             sampledAt = now
             let next: PresenceQuality.Status
             switch reading {
             case .present(let pose):
                 next = quality.update(true)
-                if next == .good, let pose { _ = yaw.turned(yaw: pose) }
+                if next == .good, let pose { yaw.record(pose) }
             case .absent, .noFace:
                 next = quality.update(false)
             case .unverified, .unavailable:
@@ -82,7 +86,7 @@ struct PresenceMonitor {
 
         guard status == .good else { return .unverified }
         switch reading {
-        case .present(let pose): return pose.map(yaw.isTurned) == true ? .turned : .present
+        case .present: return turned ? .turned : .present
         case .absent: return .absent
         case .unverified, .noFace, .unavailable: return .unverified
         }

@@ -405,9 +405,14 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(quality.update(nil), .stalled)
         XCTAssertEqual(quality.update(true), .good)
         var yaw = YawBaseline()
-        for _ in 0..<15 { XCTAssertFalse(yaw.turned(yaw: 12)) }
-        XCTAssertFalse(yaw.turned(yaw: 52))
-        XCTAssertTrue(yaw.turned(yaw: 53))
+        for _ in 0..<14 { yaw.record(12) }
+        XCTAssertFalse(yaw.ready)
+        yaw.record(.nan)
+        XCTAssertFalse(yaw.ready)
+        yaw.record(12)
+        XCTAssertTrue(yaw.ready)
+        XCTAssertFalse(yaw.isTurned(52))
+        XCTAssertTrue(yaw.isTurned(53))
     }
 
     func testDecayOnlyLosesEachTailOnceAndArchivePreservesStudyHistory() throws {
