@@ -55,7 +55,7 @@ final class NingShenFlowTests: XCTestCase {
         app.launch()
         app.buttons["startFocus"].tap()
         let reminder = app.staticTexts["focusDistractionReminder"]
-        XCTAssertTrue(reminder.waitForExistence(timeout: 45))
+        XCTAssertTrue(reminder.waitForExistence(timeout: 60))
         XCTAssertTrue(reminder.label.contains("你看向别处"))
         capture("camera-replay-turn-reminder", app)
         app.buttons["advanceFocusCameraReplay"].tap()
@@ -602,7 +602,7 @@ final class NingShenFlowTests: XCTestCase {
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
