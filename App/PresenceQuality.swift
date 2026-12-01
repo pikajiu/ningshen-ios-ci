@@ -60,12 +60,6 @@ struct PresenceMonitor {
 
     mutating func evaluate(_ observation: CameraFrameAssessment.Observation, at now: TimeInterval) -> FocusClock.Presence {
         let reading = observation.reading(at: now)
-        let turned: Bool
-        if case .present(let pose) = reading, let pose {
-            turned = yaw.isTurned(pose)
-        } else {
-            turned = false
-        }
         if now - sampledAt >= 1, reading != .unavailable {
             sampledAt = now
             let next: PresenceQuality.Status
@@ -87,7 +81,7 @@ struct PresenceMonitor {
 
         guard status == .good else { return .unverified }
         switch reading {
-        case .present: return turned ? .turned : .present
+        case .present: return .present
         case .absent: return .absent
         case .unverified, .noFace, .unavailable: return .unverified
         }

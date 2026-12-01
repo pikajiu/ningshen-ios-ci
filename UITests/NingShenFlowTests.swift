@@ -56,7 +56,7 @@ final class NingShenFlowTests: XCTestCase {
         app.buttons["startFocus"].tap()
         let reminder = app.staticTexts["focusDistractionReminder"]
         XCTAssertTrue(reminder.waitForExistence(timeout: 60))
-        XCTAssertTrue(reminder.label.contains("你看向别处"))
+        XCTAssertTrue(reminder.label.contains("你离开了"))
         capture("camera-replay-turn-reminder", app)
         app.buttons["advanceFocusCameraReplay"].tap()
         let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: reminder)

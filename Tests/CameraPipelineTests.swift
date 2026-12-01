@@ -198,7 +198,7 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(dark.status, .stalled)
     }
 
-    func testMissingYawNeverUsesThePreviousTurnDecision() {
+    func testHeadTurnAndMissingYawStayPresentWithoutPausing() {
         var assessor = CameraFrameAssessment()
         var monitor = PresenceMonitor()
         for second in 0..<15 {
@@ -207,7 +207,7 @@ final class CameraPipelineTests: XCTestCase {
         }
         XCTAssertTrue(monitor.yawReady)
         let turned = CameraFrameAssessment.Face(confidence: 0.95, bounds: centered.bounds, yaw: 62)
-        XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15, light: 120, faces: [turned]), at: 15), .turned)
+        XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15, light: 120, faces: [turned]), at: 15), .present)
         let missingYaw = CameraFrameAssessment.Face(confidence: 0.95, bounds: centered.bounds, yaw: nil)
         XCTAssertEqual(monitor.evaluate(assessor.assess(at: 15.5, light: 120, faces: [missingYaw]), at: 15.5), .present)
     }
@@ -240,35 +240,23 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(uniform.reason, .lowContrast)
     }
 
-    func testTrustedTurnRemindsBeforeTheRollingBaselineAdapts() {
+    func testSustainedHeadTurnNeverPausesOrRemindsWhilePresent() {
         var assessor = CameraFrameAssessment()
         var monitor = PresenceMonitor()
         var clock = FocusClock(targetSeconds: 0)
         let turned = CameraFrameAssessment.Face(confidence: 0.95, bounds: centered.bounds, yaw: 65)
-        for index in 0...220 {
+        for index in 0...270 {
             let time = Double(index)
             let face = index < 180 ? centered : turned
             let sample = assessor.assess(at: time, light: 120, faces: [face])
-            clock.update(at: time, presence: monitor.evaluate(sample, at: time))
-            if index == 199 { XCTAssertFalse(clock.waiting) }
-            if index == 200 { XCTAssertTrue(clock.waiting) }
+            let presence = monitor.evaluate(sample, at: time)
+            XCTAssertEqual(presence, .present)
+            XCTAssertNil(clock.update(at: time, presence: presence))
+            XCTAssertFalse(clock.waiting)
+            XCTAssertFalse(clock.showReminder)
         }
-        XCTAssertEqual(monitor.yawReference, 12)
-        XCTAssertTrue(clock.showReminder)
-        XCTAssertEqual(clock.interruptionKind, .turned)
-        for index in 221...269 {
-            let time = Double(index)
-            let sample = assessor.assess(at: time, light: 120, faces: [turned])
-            XCTAssertNil(clock.update(at: time, presence: monitor.evaluate(sample, at: time)))
-        }
-        XCTAssertEqual(monitor.yawReference, 38.5)
-        let sample = assessor.assess(at: 270, light: 120, faces: [turned])
-        XCTAssertEqual(clock.update(at: 270, presence: monitor.evaluate(sample, at: 270)),
-                       .init(kind: .turned, seconds: 90))
-        XCTAssertEqual(monitor.yawReference, 65)
-        XCTAssertFalse(clock.waiting)
-        XCTAssertFalse(clock.showReminder)
-        XCTAssertEqual(clock.reminders, 1)
+        XCTAssertEqual(clock.focused, 270)
+        XCTAssertEqual(clock.reminders, 0)
         monitor.resetYaw()
         XCTAssertFalse(monitor.yawReady)
     }

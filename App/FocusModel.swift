@@ -346,13 +346,14 @@ struct FocusClock {
         guard let lastTick, !finished else { return nil }
         let interval = min(max(0, instant - lastTick), 1.5)
         elapsed += interval
-        let recovery = presence == .present && waiting
+        let isPresent = presence == .present || presence == .turned
+        let recovery = isPresent && waiting
             ? Recovery(kind: interruptionKind, seconds: Int(interruption.rounded(.down))) : nil
         switch presence {
-        case .present, .unverified:
+        case .present, .turned, .unverified:
             settleInterruption()
             credit(interval)
-        case .absent, .turned:
+        case .absent:
             if interruptionKind != presence { settleInterruption() }
             interruptionKind = presence
             credit(min(interval, max(0, warningThreshold - interruption)))

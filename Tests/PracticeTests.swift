@@ -12,6 +12,31 @@ final class PracticeTests: XCTestCase {
         }
     }
 
+    func testAmbientSynthesizerProducesContinuousBoundedStereoAudio() {
+        for sound in [AmbientSound.rain, .pages, .wind] {
+            let synth = AmbientSoundSynthesizer(sound: sound, sampleRate: 44_100)
+            var sumSquares = 0.0
+            var peak: Float = 0
+            var prevL: Float = 0
+            var maxDelta: Float = 0
+            let totalFrames = 44_100 * 3
+            for _ in 0..<totalFrames {
+                let (l, r) = synth.nextStereoFrame()
+                XCTAssertTrue(l.isFinite && r.isFinite)
+                XCTAssertLessThanOrEqual(abs(l), 1.0)
+                XCTAssertLessThanOrEqual(abs(r), 1.0)
+                sumSquares += Double(l * l + r * r)
+                peak = max(peak, max(abs(l), abs(r)))
+                maxDelta = max(maxDelta, abs(l - prevL))
+                prevL = l
+            }
+            let rms = sqrt(sumSquares / Double(totalFrames * 2))
+            XCTAssertGreaterThan(rms, 0.004, "\(sound.rawValue) should be audible")
+            XCTAssertLessThan(peak, 0.99, "\(sound.rawValue) should not clip")
+            XCTAssertLessThan(maxDelta, 0.45, "\(sound.rawValue) should not have abrupt clicks")
+        }
+    }
+
     @MainActor
     func testMemoryCardRendersAtExportResolution() throws {
         let date = try XCTUnwrap(Calendar(identifier: .gregorian)
@@ -383,20 +408,20 @@ final class PracticeTests: XCTestCase {
         clock.recordSwitch()
 
         clock.update(at: 400, presence: .present)
-        for time in 401...441 { clock.update(at: Double(time), presence: .turned) }
+        for time in 401...431 { clock.update(at: Double(time), presence: .absent) }
         XCTAssertTrue(clock.waiting)
         XCTAssertFalse(clock.showReminder)
-        clock.update(at: 442, presence: .present)
+        clock.update(at: 432, presence: .present)
         XCTAssertEqual(clock.reminders, 2)
-        XCTAssertEqual(clock.distractionSeconds, 72)
+        XCTAssertEqual(clock.distractionSeconds, 62)
         XCTAssertEqual(clock.switches, 1)
 
-        for time in 443...488 { clock.update(at: Double(time), presence: .present) }
+        for time in 433...488 { clock.update(at: Double(time), presence: .present) }
         for time in 489...519 { clock.update(at: Double(time), presence: .absent) }
         XCTAssertTrue(clock.showReminder)
         clock.update(at: 520, presence: .present)
         XCTAssertEqual(clock.reminders, 3)
-        XCTAssertEqual(clock.distractionSeconds, 103)
+        XCTAssertEqual(clock.distractionSeconds, 93)
     }
 
     func testPresenceQualityAndYaw() {
