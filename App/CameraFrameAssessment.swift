@@ -41,6 +41,8 @@ struct CameraFrameAssessment {
             capturedAt.map { (0..<Self.freshnessDuration).contains(now - $0) } ?? false
         }
 
+        var showsUnusableFace: Bool { reason == .facePosition || reason == .multipleFaces }
+
         func reading(at now: TimeInterval) -> Reading {
             if reading == .unavailable { return .unavailable }
             return isFresh(at: now) ? reading : .unverified

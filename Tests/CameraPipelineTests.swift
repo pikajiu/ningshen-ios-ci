@@ -170,6 +170,34 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertEqual(assessor.assess(at: 3, light: nil, faces: nil).reason, .invalidFrame)
     }
 
+    func testOffCenterOrExtraFacesAskToMoveTheScreenInsteadOfReportingNoPicture() {
+        let offCenter = CameraFrameAssessment.Face(confidence: 0.95,
+            bounds: CGRect(x: 0.82, y: 0.3, width: 0.16, height: 0.16), yaw: 0)
+        var assessor = CameraFrameAssessment()
+        var monitor = PresenceMonitor()
+        var clock = FocusClock(targetSeconds: 0)
+        for second in 0...45 {
+            let time = Double(second)
+            let faces = second.isMultiple(of: 2) ? [offCenter] : [centered, offCenter]
+            let sample = assessor.assess(at: time, light: 120, faces: faces)
+            XCTAssertEqual(sample.reading, .unverified)
+            XCTAssertNotEqual(monitor.status, .stalled)
+            clock.update(at: time, presence: monitor.evaluate(sample, at: time))
+        }
+        XCTAssertEqual(monitor.status, .unseen)
+        XCTAssertEqual(clock.focused, 45)
+        XCTAssertEqual(clock.reminders, 0)
+        XCTAssertFalse(clock.waiting)
+
+        var dark = PresenceMonitor()
+        var darkAssessor = CameraFrameAssessment()
+        for second in 0...10 {
+            let time = Double(second)
+            _ = dark.evaluate(darkAssessor.assess(at: time, light: 20, faces: nil), at: time)
+        }
+        XCTAssertEqual(dark.status, .stalled)
+    }
+
     func testMissingYawNeverUsesThePreviousTurnDecision() {
         var assessor = CameraFrameAssessment()
         var monitor = PresenceMonitor()

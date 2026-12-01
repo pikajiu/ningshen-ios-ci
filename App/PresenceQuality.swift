@@ -76,7 +76,8 @@ struct PresenceMonitor {
             case .absent, .noFace:
                 next = quality.update(false)
             case .unverified, .unavailable:
-                next = quality.update(nil)
+                // 拍到了脸但位置或人数不可用：画面本身有效，按“没认出你”计入，提示挪屏幕而不是“看不到画面”。
+                next = quality.update(observation.showsUnusableFace && observation.isFresh(at: now) ? false : nil)
             }
             if next != status {
                 status = next
