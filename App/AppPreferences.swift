@@ -76,14 +76,36 @@ struct AppPreferences: DynamicProperty {
 }
 
 enum AmbientSound: String, CaseIterable, Identifiable {
-    case off, rain, pages, wind
+    case off, rain, wind, stream, ocean, fire, brown
     var id: Self { self }
     var title: String {
         switch self {
         case .off: return "白噪音"
-        case .rain: return "雨打芭蕉"
-        case .pages: return "翻书声"
+        case .rain: return "细雨"
         case .wind: return "风铃"
+        case .stream: return "山间溪流"
+        case .ocean: return "夜海潮汐"
+        case .fire: return "围炉柴火"
+        case .brown: return "温润棕噪"
+        }
+    }
+    var resourceName: String? {
+        switch self {
+        case .off: return nil
+        case .rain: return "ambient_rain"
+        case .wind: return "ambient_wind"
+        case .stream: return "ambient_stream"
+        case .ocean: return "ambient_ocean"
+        case .fire: return "ambient_fire"
+        case .brown: return "ambient_brown"
+        }
+    }
+    var resourceExtension: String { "wav" }
+    var defaultVolume: Float {
+        switch self {
+        case .off: return 0
+        case .rain, .wind: return 0.95
+        case .stream, .ocean, .fire, .brown: return 0.78
         }
     }
     var next: Self {

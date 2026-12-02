@@ -5,35 +5,30 @@ import XCTest
 
 final class PracticeTests: XCTestCase {
     func testStudySoundsAreBundledAndDecodable() throws {
-        for name in ["chime", "rain", "pages", "wind"] {
-            let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp3"))
-            let player = try AVAudioPlayer(contentsOf: url)
-            XCTAssertGreaterThan(player.duration, 0, name)
-        }
-    }
+        let chimeURL = try XCTUnwrap(Bundle.main.url(forResource: "chime", withExtension: "mp3"))
+        let chimePlayer = try AVAudioPlayer(contentsOf: chimeURL)
+        XCTAssertGreaterThan(chimePlayer.duration, 0, "chime")
 
-    func testAmbientSynthesizerProducesContinuousBoundedStereoAudio() {
-        for sound in [AmbientSound.rain, .pages, .wind] {
-            let synth = AmbientSoundSynthesizer(sound: sound, sampleRate: 44_100)
-            var sumSquares = 0.0
+        let ambientSounds = AmbientSound.allCases.filter { $0 != .off }
+        XCTAssertEqual(ambientSounds.count, 6)
+        for sound in ambientSounds {
+            let buffer = try XCTUnwrap(StudyAudio.loadLoopBuffer(for: sound), "\(sound.rawValue) buffer should load")
+            XCTAssertGreaterThan(buffer.frameLength, 44_100, "\(sound.rawValue) should be longer than 1s")
+            XCTAssertEqual(buffer.format.channelCount, 2, "\(sound.rawValue) should be stereo")
+            let channels = try XCTUnwrap(buffer.floatChannelData)
+            let frameCount = Int(buffer.frameLength)
             var peak: Float = 0
-            var prevL: Float = 0
-            var maxDelta: Float = 0
-            let totalFrames = 44_100 * 3
-            for _ in 0..<totalFrames {
-                let (l, r) = synth.nextStereoFrame()
-                XCTAssertTrue(l.isFinite && r.isFinite)
-                XCTAssertLessThanOrEqual(abs(l), 1.0)
-                XCTAssertLessThanOrEqual(abs(r), 1.0)
-                sumSquares += Double(l * l + r * r)
-                peak = max(peak, max(abs(l), abs(r)))
-                maxDelta = max(maxDelta, abs(l - prevL))
-                prevL = l
+            var seamDelta: Float = 0
+            for ch in 0..<2 {
+                let data = channels[ch]
+                seamDelta = max(seamDelta, abs(data[0] - data[frameCount - 1]))
+                for i in stride(from: 0, to: frameCount, by: 64) {
+                    peak = max(peak, abs(data[i]))
+                }
             }
-            let rms = sqrt(sumSquares / Double(totalFrames * 2))
-            XCTAssertGreaterThan(rms, 0.004, "\(sound.rawValue) should be audible")
+            XCTAssertGreaterThan(peak, 0.05, "\(sound.rawValue) should be audible")
             XCTAssertLessThan(peak, 0.99, "\(sound.rawValue) should not clip")
-            XCTAssertLessThan(maxDelta, 0.45, "\(sound.rawValue) should not have abrupt clicks")
+            XCTAssertLessThan(seamDelta, 0.05, "\(sound.rawValue) loop seam should be seamless")
         }
     }
 

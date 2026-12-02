@@ -213,13 +213,13 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
         capture("02-focus", app)
-        stop.press(forDuration: 1.7)
+        pressHoldToStop(app)
         let keepGoing = app.buttons["再坚持一下"]
         XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
         capture("02-focus-end-confirmation", app)
         keepGoing.tap()
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
-        stop.press(forDuration: 1.7)
+        pressHoldToStop(app)
         app.buttons["结束本次"].tap()
         XCTAssertTrue(start.waitForExistence(timeout: 8))
     }
@@ -256,9 +256,7 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["这一周"].waitForExistence(timeout: 5))
 
         app.buttons["widgetLinkFromApp"].tap()
-        let stop = app.buttons["holdToStop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 8))
-        stop.press(forDuration: 1.7)
+        pressHoldToStop(app)
         app.buttons["结束本次"].tap()
 
         XCTAssertTrue(app.staticTexts["这一周"].waitForExistence(timeout: 8))
@@ -286,7 +284,7 @@ final class NingShenFlowTests: XCTestCase {
         let stop = app.buttons["holdToStop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
-        stop.press(forDuration: 1.7)
+        pressHoldToStop(app)
         let keepGoing = app.buttons["再坚持一下"]
         XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["focusResult"].firstMatch.waitForExistence(timeout: 120))
@@ -599,6 +597,23 @@ final class NingShenFlowTests: XCTestCase {
         if !custom.isHittable { app.swipeDown() }
         custom.tap()
         XCTAssertEqual(slider.exists, UIDevice.current.userInterfaceIdiom != .pad)
+    }
+
+    private func pressHoldToStop(_ app: XCUIApplication) {
+        let stop = app.buttons["holdToStop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        let wakeButton = app.buttons["唤醒屏幕"]
+        if wakeButton.exists {
+            wakeButton.tap()
+        }
+        if !stop.isHittable {
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: stop)
+            if XCTWaiter.wait(for: [hittable], timeout: 3) != .completed {
+                if wakeButton.exists { wakeButton.tap() }
+                if !stop.isHittable { app.swipeUp() }
+            }
+        }
+        stop.press(forDuration: 1.7)
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {
