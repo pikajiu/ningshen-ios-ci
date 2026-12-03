@@ -4,7 +4,14 @@ import WidgetKit
 @main
 struct NingShenApp: App {
     var body: some Scene {
-        WindowGroup { StudyHome() }
+        WindowGroup {
+            #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+            if DeviceCameraCheck.requested { CameraCheckScreen() }
+            else { StudyHome() }
+            #else
+            StudyHome()
+            #endif
+        }
     }
 }
 

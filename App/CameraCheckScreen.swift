@@ -1,6 +1,14 @@
 import AVFoundation
 import SwiftUI
 import UIKit
+#if DEBUG || NINGSHEN_USB_CAMERA_TEST
+import OSLog
+
+enum DeviceCameraCheck {
+    static let requested = ProcessInfo.processInfo.environment["NINGSHEN_DEVICE_CAMERA_CHECK"] == "1"
+    static let log = Logger(subsystem: "NingShen", category: "device-camera-check")
+}
+#endif
 
 struct CameraCheckScreen: View {
     @Environment(\.scenePhase) private var phase
@@ -16,6 +24,9 @@ struct CameraCheckScreen: View {
     @State private var transitions: [Transition] = []
     #if DEBUG
     @State private var replay = FocusPresenceReplay.configured
+    #endif
+    #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+    @State private var startedDeviceCheck = false
     #endif
 
     private struct Transition: Identifiable {
@@ -107,6 +118,14 @@ struct CameraCheckScreen: View {
             }
         }
         .onChange(of: phase) { if $0 == .background { stop(reason: "切至后台，已停止自检") } }
+        #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+        .task(id: phase) {
+            guard DeviceCameraCheck.requested, phase == .active, !startedDeviceCheck else { return }
+            startedDeviceCheck = true
+            DeviceCameraCheck.log.notice("NingShen camera check started")
+            start()
+        }
+        #endif
         .onDisappear { stop() }
         .background {
             GeometryReader { geometry in
@@ -122,6 +141,12 @@ struct CameraCheckScreen: View {
             #endif
             while run == id && !Task.isCancelled {
                 now = ProcessInfo.processInfo.systemUptime
+                #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+                if DeviceCameraCheck.requested && now - startedAt >= 20 {
+                    stop(reason: "取帧测试已结束")
+                    return
+                }
+                #endif
                 #if DEBUG
                 if now >= nextReplayAt, var sample = replay?.next() {
                     nextReplayAt = now + 1
@@ -232,6 +257,7 @@ struct CameraCheckScreen: View {
         transitions = []
         #if DEBUG
         replay = FocusPresenceReplay.configured
+        if DeviceCameraCheck.requested { replay = nil }
         if replay != nil { return }
         #endif
         camera.start(id: id, orientation: CameraOrientation.current) { sample in
@@ -242,7 +268,14 @@ struct CameraCheckScreen: View {
     private func accept(_ sample: FocusCamera.Observation, for id: UUID) {
         guard run == id else { return }
         if sample == .starting || sample == .interrupted { monitor = PresenceMonitor() }
-        if sample.capturedAt != nil { processedFrames += 1 }
+        if sample.capturedAt != nil {
+            processedFrames += 1
+            #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+            if DeviceCameraCheck.requested && processedFrames == 1 {
+                DeviceCameraCheck.log.notice("NingShen camera check received first frame")
+            }
+            #endif
+        }
         observation = sample
         if sample.reading == .unavailable { stop(reason: "\(decisionLabel) · \(sample.reason.rawValue)") }
     }
@@ -264,7 +297,19 @@ struct CameraCheckScreen: View {
         guard run != nil else { return }
         run = nil
         clock.pause()
+        #if DEBUG || NINGSHEN_USB_CAMERA_TEST
+        if DeviceCameraCheck.requested {
+            let frames = processedFrames
+            let status = reason ?? "已离开自检页"
+            camera.stop { stopped in
+                DeviceCameraCheck.log.notice("NingShen camera check finished frames=\(frames, privacy: .public) released=\(stopped, privacy: .public) status=\(status, privacy: .public)")
+            }
+        } else {
+            camera.stop()
+        }
+        #else
         camera.stop()
+        #endif
         if let reason { appendTransition(reason, at: ProcessInfo.processInfo.systemUptime) }
     }
 }
