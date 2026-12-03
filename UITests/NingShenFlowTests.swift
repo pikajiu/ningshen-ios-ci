@@ -25,6 +25,7 @@ final class NingShenFlowTests: XCTestCase {
     func testCameraFallbackOffersSettingsOnlyForMissingPermission() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "YES", "-minutes", "0"]
+        app.launchEnvironment["NINGSHEN_UI_DISABLE_AUTO_DIM"] = "1"
         for (scenario, expectedText, offersSettings) in [
             ("permission-denied", "摄像头没开", true),
             ("camera-unavailable", "阿凝暂时看不清", false),
@@ -204,6 +205,7 @@ final class NingShenFlowTests: XCTestCase {
     func testStartUnlimitedFocusAndDiscardShortSession() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0", "-breakMinutes", "0"]
+        app.launchEnvironment["NINGSHEN_UI_DISABLE_AUTO_DIM"] = "1"
         app.launch()
         let start = app.buttons["startFocus"]
         XCTAssertTrue(start.waitForExistence(timeout: 8))
@@ -213,8 +215,6 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
         capture("02-focus", app)
-        XCTAssertTrue(app.buttons["wakeFocusScreen"].waitForExistence(timeout: 20))
-        XCTAssertFalse(stop.exists)
         pressHoldToStop(app)
         let keepGoing = app.buttons["再坚持一下"]
         XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
@@ -224,6 +224,19 @@ final class NingShenFlowTests: XCTestCase {
         pressHoldToStop(app)
         app.buttons["结束本次"].tap()
         XCTAssertTrue(start.waitForExistence(timeout: 8))
+    }
+
+    func testDimmedFocusHidesUnderlyingControlsUntilWake() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
+        app.launch()
+        app.buttons["startFocus"].tap()
+        let wake = app.buttons["wakeFocusScreen"]
+        let stop = app.buttons["holdToStop"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 25))
+        XCTAssertFalse(stop.exists)
+        wake.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
     }
 
     func testWidgetLinkStartsFocusFromFocusConfiguration() {
@@ -250,6 +263,7 @@ final class NingShenFlowTests: XCTestCase {
     func testWidgetLinkReturnsToThePreviouslyOpenReport() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
+        app.launchEnvironment["NINGSHEN_UI_DISABLE_AUTO_DIM"] = "1"
         app.launchEnvironment["NINGSHEN_UI_TEST_WIDGET_LINK"] = "1"
         app.launch()
         app.buttons["tab-修行"].tap()
@@ -281,6 +295,7 @@ final class NingShenFlowTests: XCTestCase {
         defer { if tablet { XCUIDevice.shared.orientation = .portrait } }
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "1", "-breakMinutes", "5"]
+        app.launchEnvironment["NINGSHEN_UI_DISABLE_AUTO_DIM"] = "1"
         app.launch()
         app.buttons["startFocus"].tap()
         let stop = app.buttons["holdToStop"]
@@ -600,15 +615,7 @@ final class NingShenFlowTests: XCTestCase {
 
     private func pressHoldToStop(_ app: XCUIApplication) {
         let stop = app.buttons["holdToStop"]
-        let wakeButton = app.buttons["wakeFocusScreen"]
-        if !stop.isHittable {
-            let controlsReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                stop.isHittable || wakeButton.isHittable
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [controlsReady], timeout: 8), .completed)
-        }
-        if wakeButton.isHittable { wakeButton.tap() }
-        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
         if !stop.isHittable { app.swipeUp() }
         XCTAssertTrue(stop.isHittable)
         stop.press(forDuration: 1.7)

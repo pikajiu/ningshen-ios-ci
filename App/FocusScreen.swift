@@ -22,6 +22,7 @@ struct FocusScreen: View {
     @State private var noticeUntil: TimeInterval = 0
     #if DEBUG
     @State private var replay = FocusPresenceReplay.configured
+    private let skipAutomaticDimming = ProcessInfo.processInfo.environment["NINGSHEN_UI_DISABLE_AUTO_DIM"] == "1"
     #endif
     @State private var result: StudyRecord?
     @State private var settlement: FocusSettlement?
@@ -1037,6 +1038,9 @@ struct FocusScreen: View {
     }
 
     private func dimScreen() {
+        #if DEBUG
+        guard !skipAutomaticDimming else { return }
+        #endif
         guard !dimmed else { return }
         dimmed = true
         let scene = UIApplication.shared.connectedScenes
