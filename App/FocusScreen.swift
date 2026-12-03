@@ -89,7 +89,7 @@ struct FocusScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
-            .accessibilityHidden(stage == .focus && endConfirmation)
+            .accessibilityHidden(stage == .focus && (endConfirmation || dimmed))
             .onChange(of: geometry.size) { _ in
                 camera.setOrientation(CameraOrientation.current)
             }
@@ -117,6 +117,7 @@ struct FocusScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("唤醒屏幕")
+                .accessibilityIdentifier("wakeFocusScreen")
             }
         }
         .overlay(alignment: .bottom) {
@@ -129,7 +130,7 @@ struct FocusScreen: View {
             }
         }
         .overlay(alignment: .top) {
-            if stage == .focus, let notice, !clock.showReminder && !endConfirmation {
+            if stage == .focus, let notice, !clock.showReminder && !endConfirmation && !dimmed {
                 Text(notice)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)

@@ -213,6 +213,8 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
         capture("02-focus", app)
+        XCTAssertTrue(app.buttons["wakeFocusScreen"].waitForExistence(timeout: 20))
+        XCTAssertFalse(stop.exists)
         pressHoldToStop(app)
         let keepGoing = app.buttons["再坚持一下"]
         XCTAssertTrue(keepGoing.waitForExistence(timeout: 5))
@@ -601,18 +603,17 @@ final class NingShenFlowTests: XCTestCase {
 
     private func pressHoldToStop(_ app: XCUIApplication) {
         let stop = app.buttons["holdToStop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 8))
-        let wakeButton = app.buttons["唤醒屏幕"]
-        if wakeButton.exists {
-            wakeButton.tap()
-        }
+        let wakeButton = app.buttons["wakeFocusScreen"]
         if !stop.isHittable {
-            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: stop)
-            if XCTWaiter.wait(for: [hittable], timeout: 3) != .completed {
-                if wakeButton.exists { wakeButton.tap() }
-                if !stop.isHittable { app.swipeUp() }
-            }
+            let controlsReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                stop.isHittable || wakeButton.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [controlsReady], timeout: 8), .completed)
         }
+        if wakeButton.isHittable { wakeButton.tap() }
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        if !stop.isHittable { app.swipeUp() }
+        XCTAssertTrue(stop.isHittable)
         stop.press(forDuration: 1.7)
     }
 
