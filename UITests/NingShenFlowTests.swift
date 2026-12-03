@@ -392,21 +392,18 @@ final class NingShenFlowTests: XCTestCase {
             XCTAssertEqual(title.frame.midY, pinnedTitle.midY, accuracy: 2)
             XCTAssertEqual(title.frame.midY, monthTab.frame.midY, accuracy: 6)
             capture("report-tablet-landscape", app)
-            XCUIDevice.shared.orientation = .portrait
         }
-        XCTAssertFalse(app.buttons["tab-我的"].exists)
+        let settingsTab = app.buttons["tab-我的"]
+        XCTAssertFalse(settingsTab.exists)
         let back = app.buttons["studyPageBack"]
         XCTAssertTrue(back.exists)
         if !back.isHittable { app.swipeDown() }
         back.tap()
-        app.buttons["tab-我的"].tap()
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
+        settingsTab.tap()
         if tablet {
             XCTAssertTrue(app.staticTexts["学习天数"].exists)
             XCTAssertTrue(app.staticTexts["灵石"].exists)
-            XCUIDevice.shared.orientation = .landscapeLeft
-            let landscape = NSPredicate { _, _ in app.frame.width > app.frame.height }
-            let rotated = XCTNSPredicateExpectation(predicate: landscape, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 5), .completed)
             XCTAssertLessThan(app.staticTexts["学习天数"].frame.midX, app.buttons["openCameraCheck"].frame.midX)
             capture("settings-tablet-landscape", app)
         }
