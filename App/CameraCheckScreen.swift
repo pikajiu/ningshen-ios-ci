@@ -301,8 +301,8 @@ struct CameraCheckScreen: View {
         if DeviceCameraCheck.requested {
             let frames = processedFrames
             let status = reason ?? "已离开自检页"
-            camera.stop { stopped in
-                DeviceCameraCheck.log.notice("NingShen camera check finished frames=\(frames, privacy: .public) released=\(stopped, privacy: .public) status=\(status, privacy: .public)")
+            camera.stop { running, interrupted in
+                DeviceCameraCheck.log.notice("NingShen camera check finished frames=\(frames, privacy: .public) sessionRunning=\(running, privacy: .public) sessionInterrupted=\(interrupted, privacy: .public) status=\(status, privacy: .public)")
             }
         } else {
             camera.stop()

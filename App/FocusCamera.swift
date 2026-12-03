@@ -107,12 +107,15 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         }
     }
 
-    func stop(onStopped: ((Bool) -> Void)? = nil) {
+    func stop(onStopped: ((Bool, Bool) -> Void)? = nil) {
         queue.async {
             self.stopCapture()
             if let onStopped {
-                let stopped = !self.session.isRunning && !self.session.isInterrupted
-                DispatchQueue.main.async { onStopped(stopped) }
+                self.queue.asyncAfter(deadline: .now() + .seconds(1)) {
+                    let running = self.session.isRunning
+                    let interrupted = self.session.isInterrupted
+                    DispatchQueue.main.async { onStopped(running, interrupted) }
+                }
             }
         }
     }
