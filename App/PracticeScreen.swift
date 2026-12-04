@@ -713,6 +713,7 @@ struct DecorScreen: View {
     private func itemGrid(tablet: Bool) -> some View {
         VStack(spacing: tablet ? 18 : 12) {
             categoryTabs
+                .zIndex(1)
             let gap: CGFloat = tablet ? 14 : 8
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: 4), spacing: gap) {
                 ForEach(items) { item in itemTile(item, tablet: tablet) }
@@ -764,6 +765,7 @@ struct DecorScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(category == item ? Ink.paper : Ink.muted)
                         .background(category == item ? Ink.text : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(category == item ? .isSelected : [])
@@ -781,6 +783,7 @@ struct DecorScreen: View {
             VStack(spacing: tablet ? 10 : 4) {
                 thumbnail(item).scaleEffect(tablet ? 1.35 : 1)
                     .frame(height: tablet ? 86 : 50)
+                    .allowsHitTesting(false)
                 Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(label).font(.caption2).lineLimit(1)
                     .foregroundStyle(applied ? Ink.accent : item.cost > 0 && !owned ? Ink.gold : Ink.muted)
@@ -790,6 +793,7 @@ struct DecorScreen: View {
             .background(Ink.card, in: RoundedRectangle(cornerRadius: 17))
             .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(
                 preview?.id == item.id ? Ink.text : Color.clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 17))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("decor-\(item.key)")
@@ -805,6 +809,7 @@ struct DecorScreen: View {
                 .resizable().frame(width: 115, height: 115)
                 .offset(x: item.category == .ornament ? 32 : 0, y: -39)
                 .frame(width: 58, height: 50).clipped()
+                .contentShape(Rectangle())
         }
     }
 
