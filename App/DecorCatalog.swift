@@ -16,14 +16,14 @@ struct DecorItem: Identifiable {
     var id: String { category.rawValue + ":" + key }
 
     static let catalog: [Self] = [
-        .init(category: .coat, key: "snow", title: "雪白", subtitle: "初见时的样子", cost: 0, tails: 1, swatch: 0xEEE4D4),
-        .init(category: .coat, key: "moon", title: "月白", subtitle: "像月光落在雪上", cost: 0, tails: 3, swatch: 0xE3E7E5),
-        .init(category: .coat, key: "ash", title: "霜灰", subtitle: "清晨窗上的薄霜", cost: 0, tails: 6, swatch: 0xD7CFC4),
-        .init(category: .coat, key: "autumn", title: "秋金", subtitle: "九尾时的一身秋光", cost: 0, tails: 9, swatch: 0xECD2AA),
-        .init(category: .coat, key: "apricot", title: "杏花", subtitle: "春雨后的第一枝", cost: 400, tails: 1, swatch: 0xF6DACF),
-        .init(category: .coat, key: "dai", title: "青黛", subtitle: "远山的颜色", cost: 400, tails: 1, swatch: 0xC6D2D7),
-        .init(category: .coat, key: "maple", title: "丹枫", subtitle: "秋山里的一点红", cost: 600, tails: 1, swatch: 0xDE8C52),
-        .init(category: .coat, key: "jade", title: "墨玉", subtitle: "夜读时的模样", cost: 900, tails: 1, swatch: 0x36302C),
+        .init(category: .coat, key: "snow", title: "雪白", subtitle: "初见时的本源模样", cost: 0, tails: 1, swatch: 0xEAE3D7),
+        .init(category: .coat, key: "wisteria", title: "紫藤", subtitle: "山海明月下垂落的淡紫花穗", cost: 0, tails: 3, swatch: 0xC4B0DF),
+        .init(category: .coat, key: "moon", title: "竹青", subtitle: "深林晨露里的嫩竹新芽", cost: 0, tails: 6, swatch: 0xB3CEBA),
+        .init(category: .coat, key: "autumn", title: "琥珀", subtitle: "九尾时的一身秋光", cost: 0, tails: 9, swatch: 0xE5C487),
+        .init(category: .coat, key: "apricot", title: "桃夭", subtitle: "春雨后的第一枝", cost: 400, tails: 1, swatch: 0xE8B6B4),
+        .init(category: .coat, key: "dai", title: "天青", subtitle: "雨过天青，远山微岚", cost: 400, tails: 1, swatch: 0xA8C6C8),
+        .init(category: .coat, key: "maple", title: "丹枫", subtitle: "秋山里的一点红", cost: 600, tails: 1, swatch: 0xDF9B78),
+        .init(category: .coat, key: "jade", title: "墨韵", subtitle: "夜读松烟，尾尖晕墨", cost: 900, tails: 1, swatch: 0x5B606B),
         .init(category: .cushion, key: "none", title: "不用蒲团", subtitle: "席地而坐", cost: 0, tails: 1, swatch: 0x6E645B),
         .init(category: .cushion, key: "plain", title: "素蒲团", subtitle: "最初的那一个", cost: 0, tails: 1, swatch: 0xE8DDCB),
         .init(category: .cushion, key: "reed", title: "青蒲团", subtitle: "新编的菖蒲", cost: 0, tails: 2, swatch: 0xCDD5C3),
