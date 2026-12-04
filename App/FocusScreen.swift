@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import SwiftUI
 
@@ -11,6 +12,8 @@ struct FocusScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clock: FocusClock
     @State private var camera = FocusCamera()
+    @State private var cameraWindow = CameraWindowOrientation()
+    @State private var captureOrientation = AVCaptureVideoOrientation.portrait
     @State private var cameraRun: UUID?
     @State private var observation = FocusCamera.Observation.starting
     @State private var monitor = PresenceMonitor()
@@ -91,14 +94,14 @@ struct FocusScreen: View {
             }
             .scrollIndicators(.hidden)
             .accessibilityHidden(stage == .focus && (endConfirmation || dimmed))
-            .onChange(of: geometry.size) { _ in
-                camera.setOrientation(CameraOrientation.current)
-            }
             .overlay {
                 if stage == .focus && endConfirmation {
                     endDialog(width: min(geometry.size.width * 0.86, 420))
                 }
             }
+        }
+        .background {
+            CameraWindowReader(windowOrientation: cameraWindow).allowsHitTesting(false).accessibilityHidden(true)
         }
         .background((nightStage ? Ink.color(0x181614) : Ink.paper).ignoresSafeArea())
         .foregroundStyle(nightStage ? Ink.color(0xEDE6DA) : Ink.text)
@@ -897,6 +900,12 @@ struct FocusScreen: View {
             }
             return
         }
+        if cameraRun != nil, let orientation = cameraWindow.current, orientation != captureOrientation {
+            captureOrientation = orientation
+            camera.setOrientation(orientation)
+            // Until the capture queue applies the new orientation, keep timing without an old frame.
+            observation = .starting
+        }
         var cameraTime = now
         #if DEBUG
         if let frame = replay?.next(waitForAdvance: true) {
@@ -949,7 +958,8 @@ struct FocusScreen: View {
         #endif
         let id = UUID()
         cameraRun = id
-        camera.start(id: id, orientation: CameraOrientation.current) { sample in
+        captureOrientation = cameraWindow.current ?? captureOrientation
+        camera.start(id: id, orientation: captureOrientation) { sample in
             guard cameraRun == id else { return }
             if sample == .starting || sample == .interrupted { monitor = PresenceMonitor() }
             observation = sample

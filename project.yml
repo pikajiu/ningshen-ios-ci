@@ -40,7 +40,7 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NINGSHEN_USB_CAMERA_TEST"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "29"
+        CURRENT_PROJECT_VERSION: "30"
   NingShenWidget:
     type: app-extension
     platform: iOS
@@ -62,7 +62,7 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "29"
+        CURRENT_PROJECT_VERSION: "30"
   NingShenTests:
     type: bundle.unit-test
     platform: iOS

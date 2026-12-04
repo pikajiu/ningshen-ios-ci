@@ -1,18 +1,35 @@
 import AVFoundation
 import CoreVideo
+import SwiftUI
 import UIKit
 import Vision
 
-enum CameraOrientation {
-    @MainActor static var current: AVCaptureVideoOrientation {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
-        switch scene?.interfaceOrientation {
+@MainActor
+final class CameraWindowOrientation {
+    fileprivate weak var view: UIView?
+
+    var current: AVCaptureVideoOrientation? {
+        switch view?.window?.windowScene?.interfaceOrientation {
+        case .portrait: return .portrait
         case .landscapeLeft: return .landscapeLeft
         case .landscapeRight: return .landscapeRight
         case .portraitUpsideDown: return .portraitUpsideDown
-        default: return .portrait
+        default: return nil
         }
+    }
+}
+
+struct CameraWindowReader: UIViewRepresentable {
+    let windowOrientation: CameraWindowOrientation
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        windowOrientation.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        windowOrientation.view = view
     }
 }
 
@@ -107,12 +124,15 @@ final class FocusCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         }
     }
 
-    func stop(onStopped: ((Bool) -> Void)? = nil) {
+    func stop(onStopped: ((Bool, Bool) -> Void)? = nil) {
         queue.async {
             self.stopCapture()
             if let onStopped {
-                let stopped = !self.session.isRunning && !self.session.isInterrupted
-                DispatchQueue.main.async { onStopped(stopped) }
+                self.queue.asyncAfter(deadline: .now() + .seconds(1)) {
+                    let running = self.session.isRunning
+                    let interrupted = self.session.isInterrupted
+                    DispatchQueue.main.async { onStopped(running, interrupted) }
+                }
             }
         }
     }
