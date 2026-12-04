@@ -13,6 +13,8 @@ enum DeviceCameraCheck {
 struct CameraCheckScreen: View {
     @Environment(\.scenePhase) private var phase
     @State private var camera = FocusCamera()
+    @State private var cameraWindow = CameraWindowOrientation()
+    @State private var captureOrientation = AVCaptureVideoOrientation.portrait
     @State private var run: UUID?
     @State private var observation = FocusCamera.Observation.starting
     @State private var monitor = PresenceMonitor()
@@ -78,6 +80,11 @@ struct CameraCheckScreen: View {
                 .studyCard()
                 VStack(spacing: 12) {
                     LabeledContent("取帧", value: "\(processedFrames) 张 · \(frameAge)")
+                    LabeledContent("画面方向", value: orientationLabel)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("画面方向")
+                        .accessibilityValue(orientationLabel)
+                        .accessibilityIdentifier("cameraCheckOrientation")
                     LabeledContent("画面亮度", value: observation.light.map { String(format: "%.0f / 255", $0) } ?? "—")
                     LabeledContent("画面明暗差", value: observation.contrast.map { String(format: "%.1f", $0) } ?? "—")
                     LabeledContent("识别到的人脸", value: observation.faceCount.map { String($0) } ?? "—")
@@ -128,11 +135,7 @@ struct CameraCheckScreen: View {
         #endif
         .onDisappear { stop() }
         .background {
-            GeometryReader { geometry in
-                Color.clear.onChange(of: geometry.size) { _ in
-                    camera.setOrientation(CameraOrientation.current)
-                }
-            }
+            CameraWindowReader(windowOrientation: cameraWindow).allowsHitTesting(false).accessibilityHidden(true)
         }
         .task(id: run) {
             guard let id = run else { return }
@@ -141,6 +144,11 @@ struct CameraCheckScreen: View {
             #endif
             while run == id && !Task.isCancelled {
                 now = ProcessInfo.processInfo.systemUptime
+                if let orientation = cameraWindow.current, orientation != captureOrientation {
+                    captureOrientation = orientation
+                    camera.setOrientation(orientation)
+                    observation = .starting
+                }
                 #if DEBUG || NINGSHEN_USB_CAMERA_TEST
                 if DeviceCameraCheck.requested && now - startedAt >= 20 {
                     stop(reason: "取帧测试已结束")
@@ -203,8 +211,18 @@ struct CameraCheckScreen: View {
     }
 
     private var livePreview: some View {
-        CameraCheckPreview(camera: camera, orientation: CameraOrientation.current)
+        CameraCheckPreview(camera: camera, orientation: captureOrientation)
             .accessibilityLabel("前置摄像头实时预览")
+    }
+
+    private var orientationLabel: String {
+        switch captureOrientation {
+        case .portrait: return "竖屏"
+        case .portraitUpsideDown: return "倒置竖屏"
+        case .landscapeLeft: return "左横屏"
+        case .landscapeRight: return "右横屏"
+        @unknown default: return "未知"
+        }
     }
 
     private var previewStatus: String {
@@ -255,12 +273,13 @@ struct CameraCheckScreen: View {
         processedFrames = 0
         startedAt = ProcessInfo.processInfo.systemUptime
         transitions = []
+        captureOrientation = cameraWindow.current ?? captureOrientation
         #if DEBUG
         replay = FocusPresenceReplay.configured
         if DeviceCameraCheck.requested { replay = nil }
         if replay != nil { return }
         #endif
-        camera.start(id: id, orientation: CameraOrientation.current) { sample in
+        camera.start(id: id, orientation: captureOrientation) { sample in
             accept(sample, for: id)
         }
     }

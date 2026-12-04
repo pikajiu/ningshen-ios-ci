@@ -137,6 +137,35 @@ final class NingShenFlowTests: XCTestCase {
         XCTAssertTrue(interruptionEvent.exists)
     }
 
+    func testCameraCheckTracksRotationBetweenLandscapeDirections() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchCameraCheck(replay: "system-interruption")
+        app.buttons["开始自检"].tap()
+        let direction = app.descendants(matching: .any)["cameraCheckOrientation"].firstMatch
+        XCTAssertTrue(direction.waitForExistence(timeout: 8))
+        XCTAssertEqual(direction.value as? String, "竖屏")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let landscapeValues = ["左横屏", "右横屏"]
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (direction.value as? String).map(landscapeValues.contains) == true
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 12), .completed)
+        let first = try XCTUnwrap(direction.value as? String)
+        let size = app.frame.size
+        XCTAssertGreaterThan(size.width, size.height)
+
+        XCUIDevice.shared.orientation = .landscapeRight
+        let flipped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let current = direction.value as? String
+            return current != first && current.map(landscapeValues.contains) == true
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [flipped], timeout: 12), .completed)
+        XCTAssertEqual(app.frame.size, size)
+    }
+
     func testCameraCheckFailuresRemovePreviewAndOfferSettingsOnlyForPermission() {
         for (replay, expectedReason, offersSettings) in [
             ("permission-denied", "相机权限未开启", true),
