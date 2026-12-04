@@ -15,7 +15,9 @@ struct CameraFrameAssessment {
         case poorLighting = "画面过暗或过亮"
         case processingFailed = "Vision 暂时无法分析画面"
         case multipleFaces = "画面中有多张脸"
-        case facePosition = "脸偏远、偏边或识别置信度不足"
+        case faceTooSmall = "脸在画面中太小，请靠近一点"
+        case faceOffCenter = "脸偏离画面中央，请调整手机位置"
+        case faceLowConfidence = "人脸识别置信度不足，请正对镜头并检查光线"
         case calibrating = "已识别人脸，正在建立亮度基准"
         case present = "已识别人脸"
         case noBaseline = "未看到脸，缺少可信亮度基准"
@@ -41,7 +43,12 @@ struct CameraFrameAssessment {
             capturedAt.map { (0..<Self.freshnessDuration).contains(now - $0) } ?? false
         }
 
-        var showsUnusableFace: Bool { reason == .facePosition || reason == .multipleFaces }
+        var showsUnusableFace: Bool {
+            switch reason {
+            case .faceTooSmall, .faceOffCenter, .faceLowConfidence, .multipleFaces: return true
+            default: return false
+            }
+        }
 
         func reading(at now: TimeInterval) -> Reading {
             if reading == .unavailable { return .unavailable }
@@ -108,9 +115,14 @@ struct CameraFrameAssessment {
             return invalid(.multipleFaces, at: time, light: light, contrast: contrast, faceCount: faces.count)
         }
         let bounds = face.bounds
-        guard face.confidence >= 0.7, bounds.width >= 0.13, bounds.height >= 0.13,
-              (0.16...0.84).contains(bounds.midX), (0.16...0.84).contains(bounds.midY) else {
-            return invalid(.facePosition, at: time, light: light, contrast: contrast, faceCount: 1)
+        guard bounds.width >= 0.13, bounds.height >= 0.13 else {
+            return invalid(.faceTooSmall, at: time, light: light, contrast: contrast, faceCount: 1)
+        }
+        guard (0.16...0.84).contains(bounds.midX), (0.16...0.84).contains(bounds.midY) else {
+            return invalid(.faceOffCenter, at: time, light: light, contrast: contrast, faceCount: 1)
+        }
+        guard face.confidence >= 0.7 else {
+            return invalid(.faceLowConfidence, at: time, light: light, contrast: contrast, faceCount: 1)
         }
         if clearFrames == 0 { referenceLight = nil }
         clearFrames = min(clearFrames + 1, 5)

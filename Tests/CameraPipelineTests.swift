@@ -164,10 +164,21 @@ final class CameraPipelineTests: XCTestCase {
         var assessor = CameraFrameAssessment()
         let small = CameraFrameAssessment.Face(confidence: 0.92,
             bounds: CGRect(x: 0.4, y: 0.4, width: 0.08, height: 0.08), yaw: nil)
-        XCTAssertEqual(assessor.assess(at: 0, light: 120, faces: [small]).reason, .facePosition)
-        XCTAssertEqual(assessor.assess(at: 1, light: 120, faces: [centered, small]).reason, .multipleFaces)
-        XCTAssertEqual(assessor.assess(at: 2, light: 120, faces: nil).reason, .processingFailed)
-        XCTAssertEqual(assessor.assess(at: 3, light: nil, faces: nil).reason, .invalidFrame)
+        let offCenter = CameraFrameAssessment.Face(confidence: 0.95,
+            bounds: CGRect(x: 0.82, y: 0.3, width: 0.16, height: 0.16), yaw: nil)
+        let lowConfidence = CameraFrameAssessment.Face(confidence: 0.65, bounds: centered.bounds, yaw: nil)
+        let invalidFaces: [(CameraFrameAssessment.Face, CameraFrameAssessment.Reason)] = [
+            (small, .faceTooSmall), (offCenter, .faceOffCenter), (lowConfidence, .faceLowConfidence)
+        ]
+        for (index, (face, reason)) in invalidFaces.enumerated() {
+            let result = assessor.assess(at: Double(index), light: 120, faces: [face])
+            XCTAssertEqual(result.reason, reason)
+            XCTAssertEqual(result.reading, .unverified)
+            XCTAssertTrue(result.showsUnusableFace)
+        }
+        XCTAssertEqual(assessor.assess(at: 3, light: 120, faces: [centered, small]).reason, .multipleFaces)
+        XCTAssertEqual(assessor.assess(at: 4, light: 120, faces: nil).reason, .processingFailed)
+        XCTAssertEqual(assessor.assess(at: 5, light: nil, faces: nil).reason, .invalidFrame)
     }
 
     func testOffCenterOrExtraFacesAskToMoveTheScreenInsteadOfReportingNoPicture() {
