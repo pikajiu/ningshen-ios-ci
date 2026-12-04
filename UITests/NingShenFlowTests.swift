@@ -354,10 +354,13 @@ final class NingShenFlowTests: XCTestCase {
         if tablet { XCUIDevice.shared.orientation = .portrait }
         defer { if tablet { XCUIDevice.shared.orientation = .portrait } }
         let app = XCUIApplication()
-        app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "1", "-breakMinutes", "5"]
+        app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "1", "-breakMinutes", "5",
+                               "-examName", "模拟考试", "-examDay", "2099-01-01"]
         app.launchEnvironment["NINGSHEN_UI_DISABLE_AUTO_DIM"] = "1"
         app.launch()
-        app.buttons["startFocus"].tap()
+        let start = app.buttons["startFocus"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         let stop = app.buttons["holdToStop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))

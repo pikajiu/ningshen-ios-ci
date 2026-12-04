@@ -502,6 +502,7 @@ struct StudyHome: View {
                 .foregroundStyle(Ink.paper)
                 .frame(width: diameter, height: diameter)
                 .background(Ink.text, in: Circle())
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("startFocus")
@@ -741,11 +742,13 @@ struct FocusPicker: View {
                 }
                 .frame(width: 140, height: 140)
                 .background(Ink.text, in: Circle())
+                .contentShape(Circle())
             } else {
                 Text(prefs.minutes == 0 ? "开始 · 不限时" : "开始 · \(prefs.minutes) 分钟")
                     .font(.title2)
                     .frame(maxWidth: .infinity, minHeight: 64)
                     .background(Ink.text, in: Capsule())
+                    .contentShape(Capsule())
             }
         }
         .buttonStyle(.plain)
