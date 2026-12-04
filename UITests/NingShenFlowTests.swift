@@ -4,6 +4,37 @@ import XCTest
 final class NingShenFlowTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    func testExamDayKeepsTailProgressAndShowsEncouragement() throws {
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        if tablet { XCUIDevice.shared.orientation = .portrait }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let today = Date()
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: today))
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "YES", "-examName", "模拟考试", "-examDay", formatter.string(from: today)]
+        app.launch()
+
+        let progress = app.descendants(matching: .any)["examTailProgress"].firstMatch
+        XCTAssertTrue(app.staticTexts["今天考试"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["阿凝陪你，稳稳发挥"].exists)
+        XCTAssertTrue(progress.exists)
+        XCTAssertTrue(progress.label.hasPrefix("当前"))
+        capture("home-exam-day", app)
+        app.terminate()
+
+        app.launchArguments = ["-onboarded", "YES", "-examName", "模拟考试", "-examDay", formatter.string(from: tomorrow)]
+        app.launch()
+        XCTAssertTrue(progress.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["今天考试"].exists)
+        XCTAssertFalse(app.staticTexts["阿凝陪你，稳稳发挥"].exists)
+        if tablet {
+            XCTAssertTrue(app.staticTexts[formatter.string(from: tomorrow)].exists)
+        }
+        capture("home-exam-countdown", app)
+    }
+
     func testCameraReplayShowsReminderAndTrustedRecovery() {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "YES", "-minutes", "0", "-breakMinutes", "0"]

@@ -244,7 +244,8 @@ struct StudyHome: View {
     }
 
     private var currentExam: Date? {
-        guard let exam = prefs.examDate,
+        guard !prefs.examName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let exam = prefs.examDate,
               log.calendar.startOfDay(for: exam) >= log.calendar.startOfDay(for: homeDate) else { return nil }
         return exam
     }
@@ -322,7 +323,7 @@ struct StudyHome: View {
 
     @ViewBuilder private var tabletGoal: some View {
         if let exam = currentExam {
-            examCard(exam)
+            examCard(exam, tablet: true)
         } else {
             let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
             VStack(alignment: .leading, spacing: 12) {
@@ -435,33 +436,58 @@ struct StudyHome: View {
         }
     }
 
-    private func examCard(_ exam: Date) -> some View {
-        let today = log.calendar.startOfDay(for: homeDate)
-        let days = log.calendar.dateComponents([.day], from: today, to: log.calendar.startOfDay(for: exam)).day ?? 0
+    private func examCard(_ exam: Date, tablet: Bool = false) -> some View {
+        let calendar = log.calendar
+        let today = calendar.startOfDay(for: homeDate)
+        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: exam)).day ?? 0
+        let dateLabel = "\(calendar.component(.month, from: exam))月\(calendar.component(.day, from: exam))日"
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("\(prefs.examName) · \(exam.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))))")
-                .font(.system(size: 15, weight: .medium))
-            if days == 0 {
-                Text("今天考试").font(.system(size: 32, weight: .medium)).foregroundStyle(Ink.accent)
+        let nextTailColor = tablet ? Ink.reportHeat[2] : Ink.gold.opacity(0.5)
+        return VStack(alignment: .leading, spacing: tablet ? 14 : 6) {
+            if tablet {
+                HStack {
+                    Text(prefs.examName).font(.system(size: 15, weight: .bold))
+                    Spacer()
+                    Text(PracticeRules.dayKey(for: exam, calendar: calendar))
+                        .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("还有").font(.system(size: 14)).foregroundStyle(Ink.muted)
-                    Text("\(days)").font(.system(size: 42, weight: .light)).monospacedDigit().foregroundStyle(Ink.accent)
-                    Text("天").font(.system(size: 14)).foregroundStyle(Ink.muted)
-                }
-                HStack(spacing: 4) {
-                    ForEach(1...9, id: \.self) { index in
-                        Capsule().fill(index <= tails ? Ink.text : index == tails + 1 ? Ink.gold.opacity(0.42) : Ink.line)
-                    }
-                }
-                .frame(height: 6)
-                .accessibilityHidden(true)
+                Text("\(prefs.examName) · \(dateLabel)").font(.system(size: 15, weight: .medium))
             }
-            Text(days == 0 ? "阿凝陪你，稳稳发挥" : log.examPace(goalHours: prefs.goalHours, days: days))
-                .font(.footnote).foregroundStyle(Ink.muted)
+            if days == 0 {
+                Text("今天考试")
+                    .font(.system(size: tablet ? 36 : 28, weight: tablet ? .bold : .medium))
+                    .foregroundStyle(Ink.accent)
+                Text("阿凝陪你，稳稳发挥").font(.system(size: 13)).foregroundStyle(Ink.muted)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: tablet ? 10 : 8) {
+                    Text("还有").font(.system(size: tablet ? 15 : 14)).foregroundStyle(Ink.muted)
+                    Text("\(days)")
+                        .font(.system(size: tablet ? 56 : 40, weight: tablet ? .bold : .light))
+                        .monospacedDigit().foregroundStyle(Ink.accent)
+                    Text("天").font(.system(size: tablet ? 15 : 14)).foregroundStyle(Ink.muted)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("还有 \(days) 天")
+            }
+            HStack(spacing: tablet ? 5 : 4) {
+                ForEach(0..<9) { index in
+                    Capsule().fill(index < tails ? Ink.text : index == tails ? nextTailColor : Ink.line)
+                }
+            }
+            .frame(height: 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("当前\(PracticeRules.names[tails - 1])")
+            .accessibilityIdentifier("examTailProgress")
+            if days > 0 {
+                Text(log.examPace(goalHours: prefs.goalHours, days: days))
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted)
+            }
         }
-        .studyCard()
+        .padding(.horizontal, tablet ? 30 : 20)
+        .padding(.vertical, tablet ? 28 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: tablet ? 28 : 24))
     }
 
     private var startBlock: some View {
