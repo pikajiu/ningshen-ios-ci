@@ -270,7 +270,7 @@ final class NingShenFlowTests: XCTestCase {
         let start = app.buttons["startFocus"]
         XCTAssertTrue(start.waitForExistence(timeout: 8))
         capture("01-study", app)
-        start.tap()
+        start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         let stop = app.buttons["holdToStop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["仅计时模式"].waitForExistence(timeout: 8))
