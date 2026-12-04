@@ -40,7 +40,10 @@ final class NingShenFlowTests: XCTestCase {
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "YES", "-minutes", "0", "-breakMinutes", "0"]
         app.launchEnvironment["NINGSHEN_UI_PRESENCE_REPLAY"] = "departure"
         app.launch()
-        app.buttons["startFocus"].tap()
+        let start = app.buttons["startFocus"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        XCTAssertTrue(app.buttons["holdToStop"].waitForExistence(timeout: 12))
         let reminder = app.staticTexts["focusDistractionReminder"]
         XCTAssertTrue(reminder.waitForExistence(timeout: 45))
         XCTAssertTrue(reminder.label.contains("你离开了"))
