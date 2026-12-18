@@ -20,7 +20,10 @@ struct FocusScreen: View {
     private var reading: FocusCamera.Reading { observation.reading }
     @State private var hint: PresenceQuality.Status?
     @State private var hintHistory: [PresenceQuality.Status: [TimeInterval]] = [:]
-    @State private var backgroundedAt: TimeInterval?
+    @State private var backgroundedAt: Date?
+    @State private var backgroundedInContinueMode = false
+    @State private var showBgFocusHint = false
+    @State private var bgFocusSwitchText = ""
     @State private var notice: String?
     @State private var noticeUntil: TimeInterval = 0
     #if DEBUG
@@ -30,6 +33,13 @@ struct FocusScreen: View {
     @State private var result: StudyRecord?
     @State private var settlement: FocusSettlement?
     @State private var saveFailed = false
+    @State private var sessionHadZeroPractice = false
+    @AppStorage("reminderEnabled") private var reminderEnabled = false
+    @AppStorage("reminderTime") private var reminderTime = "19:30"
+    @State private var enablingReminder = false
+    @State private var reminderSavedInCard = false
+    @State private var reminderStatus: String?
+    @State private var showWidgetGuide = false
     @State private var showRewardShop = false
     @State private var settlementRevealed = false
     @State private var shownMinutes = 0.0
@@ -131,6 +141,16 @@ struct FocusScreen: View {
                         .accessibilityHidden(true)
                     reminderCard
                 }
+            } else if showBgFocusHint && stage == .focus && !endConfirmation {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.48).ignoresSafeArea()
+                        .onTapGesture {
+                            showBgFocusHint = false
+                            wake()
+                        }
+                        .accessibilityHidden(true)
+                    bgFocusHintCard
+                }
             }
         }
         .overlay(alignment: .top) {
@@ -161,6 +181,7 @@ struct FocusScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             restoreBrightness()
+            FocusNotification.cancelFocusComplete()
             StudyAudio.shared.stop()
             stopCamera()
         }
@@ -221,7 +242,7 @@ struct FocusScreen: View {
                 Button {
                     wake()
                     prefs.noise = prefs.noise.next
-                    if countdown == 0 { StudyAudio.shared.play(prefs.noise) }
+                    if countdown == 0 { StudyAudio.shared.play(prefs.noise, allowBackground: prefs.allowBackgroundFocus) }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "waveform").font(.title3)
@@ -366,6 +387,44 @@ struct FocusScreen: View {
         .padding(.horizontal, 12)
     }
 
+    private var bgFocusHintCard: some View {
+        VStack(spacing: 14) {
+            Text(bgFocusSwitchText)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("focusBackgroundHintTitle")
+            Text("习惯按电源键熄屏或切出查资料时继续计时？开启后锁屏也能安心专注。")
+                .font(.subheadline)
+                .foregroundStyle(Ink.muted)
+                .multilineTextAlignment(.center)
+            Button("开启后台与熄屏继续计时") {
+                prefs.allowBackgroundFocus = true
+                showBgFocusHint = false
+                if countdown == 0 {
+                    StudyAudio.shared.play(prefs.noise, allowBackground: true)
+                }
+                displayNotice("已开启后台与熄屏继续计时")
+                wake()
+            }
+            .buttonStyle(StudyButton())
+            .accessibilityIdentifier("enableBackgroundFocusFromHint")
+            Button("保持严格防切屏") {
+                showBgFocusHint = false
+                wake()
+            }
+            .frame(minHeight: 44)
+            .foregroundStyle(Ink.muted)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("keepStrictFocusFromHint")
+        }
+        .padding(24)
+        .frame(maxWidth: 440)
+        .foregroundStyle(Ink.text)
+        .background(Ink.paper, in: RoundedRectangle(cornerRadius: 28))
+        .environment(\.colorScheme, normalAppearance)
+        .padding(.horizontal, 12)
+    }
+
     private func summary(_ record: StudyRecord, tablet: Bool, wide: Bool, width: CGFloat) -> some View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
             : AnyLayout(VStackLayout(spacing: tablet ? 24 : 12))
@@ -378,6 +437,9 @@ struct FocusScreen: View {
             VStack(spacing: 12) {
                 if !saveFailed && (tablet || (settlement?.stones ?? 0) > 0) {
                     rewardCard(record, tablet: tablet)
+                }
+                if shouldShowRetentionHook {
+                    retentionHookCard(record, tablet: tablet)
                 }
                 Spacer(minLength: 16)
                 summaryActions(tablet: tablet, wide: wide)
@@ -435,6 +497,15 @@ struct FocusScreen: View {
                 ProgressView(value: progressReveal * tailProgress).tint(Ink.text)
                     .accessibilityLabel("当前尾段修为进度")
                 Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
+                if settlement != nil && !saveFailed {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(nextTailProgress.displayText)
+                        Text(nextCoatProgress.displayText)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Ink.muted)
+                }
             }
             .studyCard()
             if record.minutes < 5 { Text("满 5 分钟开始积累修为").font(.footnote).foregroundStyle(Ink.muted) }
@@ -471,6 +542,14 @@ struct FocusScreen: View {
                     .accessibilityHidden(true)
                     Text("当前尾段修为进度").font(.caption).foregroundStyle(Ink.muted)
                         .accessibilityValue("\(Int(tailProgress * 100))%")
+                    if settlement != nil && !saveFailed {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(nextTailProgress.displayText)
+                            Text(nextCoatProgress.displayText)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Ink.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ZStack {
@@ -546,6 +625,104 @@ struct FocusScreen: View {
         .studyCard()
     }
 
+    private func retentionHookCard(_ record: StudyRecord, tablet: Bool) -> some View {
+        let timeText = completedTimeText(for: record.completedAt)
+        let cornerRadius: CGFloat = tablet ? 24 : 20
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("明日再聚")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    prefs.retentionHookDismissed = true
+                } label: {
+                    Text("收起")
+                        .font(.footnote)
+                        .foregroundStyle(Ink.muted)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("dismissRetentionHook")
+            }
+            if reminderEnabled || reminderSavedInCard {
+                HStack(spacing: 8) {
+                    Image(systemName: "bell.badge")
+                        .foregroundStyle(Ink.gold)
+                        .accessibilityHidden(true)
+                    Text("已约好每天 \(reminderTime) · 明天见")
+                        .font(.subheadline)
+                        .foregroundStyle(Ink.text)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("tomorrowReminderConfirmed")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("明天这时一起？")
+                        .font(.subheadline.weight(.medium))
+                    Text("每天 \(timeText) 轻声唤你，\(prefs.foxName)在蒲团上等你")
+                        .font(.footnote)
+                        .foregroundStyle(Ink.muted)
+                }
+                if let reminderStatus {
+                    Text(reminderStatus)
+                        .font(.footnote)
+                        .foregroundStyle(Ink.accent)
+                        .accessibilityIdentifier("tomorrowReminderStatus")
+                }
+                Button {
+                    enableTomorrowReminder(at: record.completedAt)
+                } label: {
+                    Text(enablingReminder ? "正在设置提醒…" : "开启明日提醒（\(timeText)）")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(Ink.paper)
+                        .background(Ink.text.opacity(enablingReminder ? 0.65 : 1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(enablingReminder)
+                .accessibilityIdentifier("enableTomorrowReminder")
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("把\(prefs.foxName)放到桌面，明天点一下就能开场")
+                        .font(.footnote)
+                        .foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            showWidgetGuide.toggle()
+                        }
+                    } label: {
+                        Text(showWidgetGuide ? "收起步骤" : "看看怎么加")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Ink.gold)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("toggleWidgetGuide")
+                }
+                if showWidgetGuide {
+                    Text("长按桌面空白处进入编辑 → 点左上角「+」→ 搜索「凝神」→ 添加小号桌面小组件")
+                        .font(.footnote)
+                        .foregroundStyle(Ink.muted)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Ink.soft, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("widgetGuideSteps")
+                }
+            }
+        }
+        .padding(tablet ? 20 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Ink.line))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("retentionHookCard")
+    }
+
     @ViewBuilder private func summaryActions(tablet: Bool, wide: Bool) -> some View {
         if saveFailed, let result {
             Button("重试保存") { save(result) }.buttonStyle(StudyButton())
@@ -583,6 +760,57 @@ struct FocusScreen: View {
 
     private var shareSummary: String {
         PracticeRules.checkInShareText(foxName: prefs.foxName, minutes: log.todayMinutes, streak: log.streak)
+    }
+
+    private static let coatRequirements: [CoatRequirement] = DecorItem.catalog
+        .filter { $0.category == .coat }
+        .map { CoatRequirement(id: $0.id, key: $0.key, name: $0.title, cost: $0.cost, unlockTails: $0.tails) }
+
+    private var nextTailProgress: NextTailProgress {
+        PracticeRules.nextTailProgress(practiceMinutes: log.practice.minutes, goalHours: prefs.goalHours)
+    }
+
+    private var nextCoatProgress: NextCoatProgress {
+        PracticeRules.nextCoatProgress(
+            coats: Self.coatRequirements,
+            ownedIDs: log.practice.owned,
+            stoneBalance: log.practice.stones,
+            unlockedTails: log.unlockedTails(goalHours: prefs.goalHours),
+            practiceHours: Double(log.practice.minutes) / 60,
+            goalHours: prefs.goalHours
+        )
+    }
+
+    private var isFirstSession: Bool {
+        sessionHadZeroPractice && (settlement?.gain ?? 0) > 0
+    }
+
+    private var shouldShowRetentionHook: Bool {
+        settlement != nil && !saveFailed && !prefs.retentionHookDismissed
+            && (isFirstSession || !reminderEnabled || reminderSavedInCard)
+    }
+
+    private func completedTimeText(for date: Date) -> String {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        guard let hour = components.hour, let minute = components.minute else { return "19:30" }
+        return String(format: "%02d:%02d", hour, minute)
+    }
+
+    private func enableTomorrowReminder(at completedAt: Date) {
+        guard !enablingReminder else { return }
+        enablingReminder = true
+        reminderStatus = nil
+        let draft = ReminderDraft(enabled: true, time: completedAt)
+        Task { @MainActor in
+            defer { enablingReminder = false }
+            do {
+                try await draft.save(foxName: prefs.foxName)
+                reminderSavedInCard = true
+            } catch {
+                SupportDiagnostics.record("结算页开启每日提醒失败")
+                reminderStatus = error.localizedDescription
+            }
+        }
     }
 
     private var settlementTailLabel: String {
@@ -855,26 +1083,60 @@ struct FocusScreen: View {
         }
         guard stage == .focus else { return }
         if phase != .active {
-            if phase == .background && countdown == 0 && !endConfirmation {
-                backgroundedAt = ProcessInfo.processInfo.systemUptime
+            let inActiveFocus = countdown == 0 && !endConfirmation
+            let allowBackground = inActiveFocus && prefs.allowBackgroundFocus
+            if phase == .background && inActiveFocus {
+                backgroundedAt = Date()
+                backgroundedInContinueMode = allowBackground
+                if allowBackground {
+                    if plan.minutes > 0 && clock.remainingSeconds > 0 {
+                        FocusNotification.scheduleFocusComplete(after: clock.remainingSeconds)
+                        if prefs.noise != .off {
+                            StudyAudio.shared.scheduleBackgroundStop(after: clock.remainingSeconds)
+                        }
+                    }
+                }
             }
             wake()
             clock.pause()
-            StudyAudio.shared.stop()
+            if !allowBackground || prefs.noise == .off {
+                StudyAudio.shared.stop()
+            }
             stopCamera()
             UIApplication.shared.isIdleTimerDisabled = false
         } else {
+            FocusNotification.cancelFocusComplete()
+            StudyAudio.shared.cancelBackgroundStop()
             if let backgroundedAt {
-                let seconds = Int(max(0, ProcessInfo.processInfo.systemUptime - backgroundedAt))
+                let elapsed = max(0, Date().timeIntervalSince(backgroundedAt))
+                let wasContinueMode = backgroundedInContinueMode
                 self.backgroundedAt = nil
-                if seconds > 0 {
-                    clock.recordSwitch()
-                    displayNotice("刚才切出去 \(StudyRecord.duration(seconds))，这段不计入")
+                self.backgroundedInContinueMode = false
+                if wasContinueMode {
+                    clock.advanceInBackground(seconds: elapsed)
+                    monitor = PresenceMonitor()
+                    if clock.finished {
+                        finish()
+                        return
+                    }
+                } else {
+                    let seconds = Int(elapsed)
+                    if seconds > 0 {
+                        clock.recordSwitch()
+                        let message = "刚才切出去 \(StudyRecord.duration(seconds))，这段不计入"
+                        if !prefs.bgFocusHintShown {
+                            prefs.bgFocusHintShown = true
+                            bgFocusSwitchText = message
+                            showBgFocusHint = true
+                        } else {
+                            displayNotice(message)
+                        }
+                    }
                 }
             }
             UIApplication.shared.isIdleTimerDisabled = true
             if countdown == 0 {
-                StudyAudio.shared.play(prefs.noise)
+                StudyAudio.shared.play(prefs.noise, allowBackground: prefs.allowBackgroundFocus)
                 startCamera()
             } else {
                 nextCountAt = ProcessInfo.processInfo.systemUptime + 1
@@ -893,7 +1155,7 @@ struct FocusScreen: View {
             if countdown == 0 {
                 wake()
                 StudyAudio.shared.ring(if: prefs.chime)
-                StudyAudio.shared.play(prefs.noise)
+                StudyAudio.shared.play(prefs.noise, allowBackground: prefs.allowBackgroundFocus)
                 startCamera()
             } else {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -926,7 +1188,7 @@ struct FocusScreen: View {
             wake()
         }
         if clock.finished { finish() }
-        else if !endConfirmation && !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
+        else if !endConfirmation && !showBgFocusHint && !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
     }
 
     private func displayNotice(_ message: String) {
@@ -980,6 +1242,7 @@ struct FocusScreen: View {
         wake()
         clock.pause()
         stopCamera()
+        FocusNotification.cancelFocusComplete()
         StudyAudio.shared.stop()
         StudyAudio.shared.ring(if: prefs.chime)
         UIApplication.shared.isIdleTimerDisabled = false
@@ -989,6 +1252,7 @@ struct FocusScreen: View {
                                  reminders: clock.reminders, switches: clock.switches,
                                  distractionSeconds: Int(clock.distractionSeconds), studyDay: day)
         result = record
+        sessionHadZeroPractice = log.practice.minutes == 0 && log.records.isEmpty
         stage = .done
         if record.seconds > 0 { save(record) }
     }

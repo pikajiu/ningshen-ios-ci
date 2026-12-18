@@ -13,6 +13,9 @@ struct AppPreferences: DynamicProperty {
     @AppStorage("examDate") private var examDateValue = 0.0
     @AppStorage("examDay") private var examDay = ""
     @AppStorage("cameraEnabled") var cameraEnabled = true
+    @AppStorage("allowBackgroundFocus") var allowBackgroundFocus = false
+    @AppStorage("bgFocusHintShown") var bgFocusHintShown = false
+    @AppStorage("retentionHookDismissed") var retentionHookDismissed = false
     @AppStorage("chimeEnabled") var chime = true
     @AppStorage("whiteNoise") var noise = AmbientSound.off
     @AppStorage("breakMinutes") var breakMinutes = 5
@@ -64,6 +67,9 @@ struct AppPreferences: DynamicProperty {
         examName = ""
         setExamDate(nil)
         cameraEnabled = true
+        allowBackgroundFocus = false
+        bgFocusHintShown = false
+        retentionHookDismissed = false
         chime = true
         noise = .off
         breakMinutes = 5

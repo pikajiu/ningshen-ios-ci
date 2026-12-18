@@ -336,6 +336,7 @@ struct FocusClock {
     init(targetSeconds: TimeInterval) { self.targetSeconds = targetSeconds }
 
     var displayedSeconds: Int { targetSeconds == 0 ? Int(focused) : max(0, Int(ceil(targetSeconds - focused))) }
+    var remainingSeconds: TimeInterval { targetSeconds == 0 ? 0 : max(0, targetSeconds - focused) }
     var finished: Bool { targetSeconds > 0 && focused >= targetSeconds }
     var waiting: Bool { interruption > warningThreshold }
     private var warningThreshold: TimeInterval { interruptionKind == .turned ? 20 : 10 }
@@ -375,6 +376,19 @@ struct FocusClock {
     }
 
     mutating func recordSwitch() { switches += 1 }
+
+    /// 后台/熄屏继续计时模式：按经过时间补算有效时长，清除未结算的离座状态且不记切屏。
+    mutating func advanceInBackground(seconds: TimeInterval) {
+        let delta = max(0, seconds)
+        lastTick = nil
+        interruption = 0
+        interruptionKind = .unverified
+        wasCounted = false
+        showReminder = false
+        guard delta > 0, !finished else { return }
+        elapsed += delta
+        credit(delta)
+    }
 
     mutating func dismissReminder() { showReminder = false }
 

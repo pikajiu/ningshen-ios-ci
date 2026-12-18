@@ -10,6 +10,8 @@ final class StudyAudio: NSObject {
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
     private var activeSound: AmbientSound = .off
+    private var backgroundPlayback = false
+    private var autoStopTask: Task<Void, Never>?
     private var chime: AVAudioPlayer?
 
     private override init() {
@@ -48,11 +50,31 @@ final class StudyAudio: NSObject {
         }
     }
 
-    func play(_ sound: AmbientSound) {
+    func play(_ sound: AmbientSound, allowBackground: Bool = false) {
         stop()
         guard sound != .off else { return }
         activeSound = sound
+        backgroundPlayback = allowBackground
         startEngine(for: sound)
+    }
+
+    func scheduleBackgroundStop(after seconds: TimeInterval) {
+        cancelBackgroundStop()
+        guard seconds > 0, activeSound != .off else { return }
+        autoStopTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(seconds))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.stop()
+        }
+    }
+
+    func cancelBackgroundStop() {
+        autoStopTask?.cancel()
+        autoStopTask = nil
     }
 
     func ring(if enabled: Bool) {
@@ -64,8 +86,14 @@ final class StudyAudio: NSObject {
     }
 
     func stop() {
+        cancelBackgroundStop()
+        let wasBackground = backgroundPlayback
         activeSound = .off
+        backgroundPlayback = false
         tearDownEngine()
+        if wasBackground {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func startEngine(for sound: AmbientSound) {
@@ -73,7 +101,11 @@ final class StudyAudio: NSObject {
         guard let buffer = Self.loadLoopBuffer(for: sound) else { return }
 
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, options: [.mixWithOthers])
+        if backgroundPlayback {
+            try? session.setCategory(.playback, mode: .default, options: [])
+        } else {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        }
         try? session.setActive(true)
 
         let engine = AVAudioEngine()

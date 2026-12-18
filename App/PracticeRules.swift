@@ -82,6 +82,166 @@ enum PracticeRules {
         }
         return count
     }
+
+    static func nextTailProgress(practiceMinutes: Int, goalHours: Double) -> NextTailProgress {
+        nextTailProgress(practiceHours: Double(max(0, practiceMinutes)) / 60, goalHours: goalHours)
+    }
+
+    static func nextTailProgress(practiceHours: Double, goalHours: Double) -> NextTailProgress {
+        let safeHours = max(0, practiceHours)
+        let thresholds = thresholds(goalHours)
+        let currentTails = tails(hours: safeHours, goal: goalHours)
+        guard currentTails < 9 else {
+            return NextTailProgress(
+                currentTails: 9,
+                nextTail: nil,
+                nextTailName: nil,
+                remainingMinutes: 0,
+                isMaxTail: true,
+                displayText: "已修满九尾"
+            )
+        }
+        let nextTail = currentTails + 1
+        let nextTailName = names[nextTail - 1]
+        let targetHours = thresholds[currentTails]
+        let remainingHours = max(0, targetHours - safeHours)
+        let remainingMinutes = remainingHours > 0 ? max(1, Int(ceil(remainingHours * 60 - 1e-6))) : 0
+        return NextTailProgress(
+            currentTails: currentTails,
+            nextTail: nextTail,
+            nextTailName: nextTailName,
+            remainingMinutes: remainingMinutes,
+            isMaxTail: false,
+            displayText: "距\(nextTailName)还差 \(duration(remainingMinutes))"
+        )
+    }
+
+    static func nextCoatProgress(
+        coats: [CoatRequirement],
+        ownedIDs: Set<String>,
+        stoneBalance: Int,
+        unlockedTails: Int,
+        practiceHours: Double,
+        goalHours: Double
+    ) -> NextCoatProgress {
+        let safeHours = max(0, practiceHours)
+        let thresholds = thresholds(goalHours)
+        let bestStoneCoat = coats.enumerated()
+            .filter { $0.element.cost > 0 && !ownedIDs.contains($0.element.id) }
+            .min { ($0.element.cost, $0.offset) < ($1.element.cost, $1.offset) }?
+            .element
+        let bestTailCoat = coats.enumerated()
+            .filter { $0.element.cost == 0 && $0.element.unlockTails > unlockedTails }
+            .min { ($0.element.unlockTails, $0.offset) < ($1.element.unlockTails, $1.offset) }?
+            .element
+
+        if bestStoneCoat == nil && bestTailCoat == nil {
+            return NextCoatProgress(
+                coatName: nil,
+                coatKey: nil,
+                kind: .max,
+                isMaxCoat: true,
+                displayText: "8 款毛色已全部解锁"
+            )
+        }
+
+        if let stoneCoat = bestStoneCoat {
+            let stonesNeeded = max(0, stoneCoat.cost - stoneBalance)
+            if stonesNeeded == 0 {
+                return NextCoatProgress(
+                    coatName: stoneCoat.name,
+                    coatKey: stoneCoat.key,
+                    kind: .stones(needed: 0),
+                    isMaxCoat: false,
+                    displayText: "已够兑换「\(stoneCoat.name)」毛色（\(stoneCoat.cost) 颗灵石）"
+                )
+            }
+            if let tailCoat = bestTailCoat {
+                let tailMinutes = tailCoatRemainingMinutes(
+                    unlockTails: tailCoat.unlockTails,
+                    thresholds: thresholds,
+                    practiceHours: safeHours
+                )
+                if stonesNeeded <= tailMinutes {
+                    return stoneNeededCoatProgress(stoneCoat, stonesNeeded: stonesNeeded)
+                }
+                return tailNeededCoatProgress(tailCoat, remainingMinutes: tailMinutes)
+            }
+            return stoneNeededCoatProgress(stoneCoat, stonesNeeded: stonesNeeded)
+        }
+
+        let tailCoat = bestTailCoat!
+        let tailMinutes = tailCoatRemainingMinutes(
+            unlockTails: tailCoat.unlockTails,
+            thresholds: thresholds,
+            practiceHours: safeHours
+        )
+        return tailNeededCoatProgress(tailCoat, remainingMinutes: tailMinutes)
+    }
+
+    private static func tailCoatRemainingMinutes(
+        unlockTails: Int,
+        thresholds: [Double],
+        practiceHours: Double
+    ) -> Int {
+        let index = min(max(0, unlockTails - 1), thresholds.count - 1)
+        let targetHours = thresholds[index]
+        let remainingHours = max(0, targetHours - practiceHours)
+        return remainingHours > 0 ? max(1, Int(ceil(remainingHours * 60 - 1e-6))) : 0
+    }
+
+    private static func stoneNeededCoatProgress(_ coat: CoatRequirement, stonesNeeded: Int) -> NextCoatProgress {
+        NextCoatProgress(
+            coatName: coat.name,
+            coatKey: coat.key,
+            kind: .stones(needed: stonesNeeded),
+            isMaxCoat: false,
+            displayText: "距「\(coat.name)」毛色还差 \(stonesNeeded) 颗灵石（约 \(stonesNeeded) 分钟）"
+        )
+    }
+
+    private static func tailNeededCoatProgress(_ coat: CoatRequirement, remainingMinutes: Int) -> NextCoatProgress {
+        let tailIndex = min(max(0, coat.unlockTails - 1), names.count - 1)
+        let tailName = names[tailIndex]
+        return NextCoatProgress(
+            coatName: coat.name,
+            coatKey: coat.key,
+            kind: .tails(targetTails: coat.unlockTails, remainingMinutes: remainingMinutes),
+            isMaxCoat: false,
+            displayText: "距「\(coat.name)」毛色还差 \(duration(remainingMinutes))（修到\(tailName)）"
+        )
+    }
+}
+
+struct CoatRequirement: Equatable {
+    let id: String
+    let key: String
+    let name: String
+    let cost: Int
+    let unlockTails: Int
+}
+
+struct NextTailProgress: Equatable {
+    let currentTails: Int
+    let nextTail: Int?
+    let nextTailName: String?
+    let remainingMinutes: Int
+    let isMaxTail: Bool
+    let displayText: String
+}
+
+struct NextCoatProgress: Equatable {
+    enum Kind: Equatable {
+        case max
+        case stones(needed: Int)
+        case tails(targetTails: Int, remainingMinutes: Int)
+    }
+
+    let coatName: String?
+    let coatKey: String?
+    let kind: Kind
+    let isMaxCoat: Bool
+    let displayText: String
 }
 
 struct FoxChapter: Codable, Identifiable {

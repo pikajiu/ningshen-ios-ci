@@ -16,6 +16,11 @@ struct ReminderDraft {
                                      second: 0, of: Date()) ?? Date()
     }
 
+    init(enabled: Bool, time: Date) {
+        self.enabled = enabled
+        self.time = time
+    }
+
     @MainActor func save(foxName: String) async throws {
         let previous = Self.pending
         let operation = Task {
@@ -292,6 +297,18 @@ struct SettingsScreen: View {
             }
             Divider()
             Toggle("在座提醒", isOn: binding(\.cameraEnabled)).frame(minHeight: 48)
+            Divider()
+            Toggle(isOn: binding(\.allowBackgroundFocus)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("后台与熄屏继续计时")
+                    Text("开启后，锁屏或切出查资料时继续计时；关闭则离开页面立即暂停")
+                        .font(.caption)
+                        .foregroundStyle(Ink.muted)
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 56)
+            .accessibilityIdentifier("allowBackgroundFocusToggle")
             Divider()
             NavigationLink { CameraCheckScreen() } label: { row("摄像头自检") }
                 .accessibilityIdentifier("openCameraCheck")

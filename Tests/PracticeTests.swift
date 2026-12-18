@@ -1,4 +1,7 @@
 import AVFoundation
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 import UIKit
 import XCTest
 @testable import NingShen
@@ -419,6 +422,53 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(clock.distractionSeconds, 93)
     }
 
+    func testBackgroundAdvanceCreditsTimeWithoutRecordingSwitch() {
+        var clock = FocusClock(targetSeconds: 1500)
+        clock.update(at: 0, presence: .present)
+        for time in 1...10 { clock.update(at: Double(time), presence: .present) }
+        clock.pause()
+        clock.advanceInBackground(seconds: 120)
+        XCTAssertEqual(clock.focused, 130)
+        XCTAssertEqual(clock.remainingSeconds, 1370)
+        XCTAssertEqual(clock.switches, 0)
+        XCTAssertFalse(clock.finished)
+    }
+
+    func testBackgroundAdvanceCapsAtTargetAndMarksFinished() {
+        var clock = FocusClock(targetSeconds: 120)
+        clock.update(at: 0, presence: .present)
+        for time in 1...30 { clock.update(at: Double(time), presence: .present) }
+        clock.pause()
+        clock.advanceInBackground(seconds: 200)
+        XCTAssertEqual(clock.focused, 120)
+        XCTAssertEqual(clock.remainingSeconds, 0)
+        XCTAssertEqual(clock.switches, 0)
+        XCTAssertTrue(clock.finished)
+    }
+
+    func testBackgroundAdvanceUnlimitedAccumulatesWithoutFinishing() {
+        var clock = FocusClock(targetSeconds: 0)
+        clock.update(at: 0, presence: .present)
+        for time in 1...10 { clock.update(at: Double(time), presence: .present) }
+        clock.pause()
+        clock.advanceInBackground(seconds: 300)
+        XCTAssertEqual(clock.focused, 310)
+        XCTAssertEqual(clock.switches, 0)
+        XCTAssertFalse(clock.finished)
+    }
+
+    func testBackgroundAdvanceClearsPendingInterruptionWithoutFalseReminder() {
+        var clock = FocusClock(targetSeconds: 300)
+        clock.update(at: 0, presence: .present)
+        for time in 1...15 { clock.update(at: Double(time), presence: .absent) }
+        XCTAssertTrue(clock.waiting)
+        clock.advanceInBackground(seconds: 60)
+        XCTAssertFalse(clock.waiting)
+        XCTAssertFalse(clock.showReminder)
+        XCTAssertEqual(clock.reminders, 0)
+        XCTAssertEqual(clock.switches, 0)
+    }
+
     func testPresenceQualityAndYaw() {
         var quality = PresenceQuality()
         for _ in 0..<7 { XCTAssertEqual(quality.update(nil), .good) }
@@ -485,6 +535,177 @@ final class PracticeTests: XCTestCase {
         for index in 0..<29 { XCTAssertEqual(flicker.update(index.isMultiple(of: 2)), .good) }
         XCTAssertEqual(flicker.update(false), .flicker)
     }
+
+    func testNextTailProgressCalculatesRemainingAndMaxBoundary() {
+        let first = PracticeRules.nextTailProgress(practiceMinutes: 25, goalHours: 24)
+        XCTAssertEqual(first.currentTails, 1)
+        XCTAssertEqual(first.nextTail, 2)
+        XCTAssertEqual(first.nextTailName, "二尾")
+        XCTAssertEqual(first.remainingMinutes, 65)
+        XCTAssertFalse(first.isMaxTail)
+        XCTAssertEqual(first.displayText, "距二尾还差 1 小时 5 分")
+
+        let boundary = PracticeRules.nextTailProgress(practiceMinutes: 59, goalHours: 24)
+        XCTAssertEqual(boundary.currentTails, 1)
+        XCTAssertEqual(boundary.remainingMinutes, 31)
+        XCTAssertEqual(boundary.displayText, "距二尾还差 31 分钟")
+
+        let rollover = PracticeRules.nextTailProgress(practiceMinutes: 90, goalHours: 24)
+        XCTAssertEqual(rollover.currentTails, 2)
+        XCTAssertEqual(rollover.nextTail, 3)
+        XCTAssertEqual(rollover.nextTailName, "三尾")
+        XCTAssertEqual(rollover.remainingMinutes, 138)
+        XCTAssertEqual(rollover.displayText, "距三尾还差 2 小时 18 分")
+
+        let maxTail = PracticeRules.nextTailProgress(practiceMinutes: 24 * 60, goalHours: 24)
+        XCTAssertEqual(maxTail.currentTails, 9)
+        XCTAssertNil(maxTail.nextTail)
+        XCTAssertNil(maxTail.nextTailName)
+        XCTAssertEqual(maxTail.remainingMinutes, 0)
+        XCTAssertTrue(maxTail.isMaxTail)
+        XCTAssertEqual(maxTail.displayText, "已修满九尾")
+
+        let beyondMax = PracticeRules.nextTailProgress(practiceMinutes: 24 * 60 + 60, goalHours: 24)
+        XCTAssertTrue(beyondMax.isMaxTail)
+        XCTAssertEqual(beyondMax.remainingMinutes, 0)
+        XCTAssertEqual(beyondMax.displayText, "已修满九尾")
+    }
+
+    func testNextCoatProgressCoversStonesTailsArchiveAndAllUnlocked() throws {
+        let coats = DecorItem.catalog
+            .filter { $0.category == .coat }
+            .map { CoatRequirement(id: $0.id, key: $0.key, name: $0.title, cost: $0.cost, unlockTails: $0.tails) }
+
+        let initial = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: [],
+            stoneBalance: 325,
+            unlockedTails: 1,
+            practiceHours: 25.0 / 60.0,
+            goalHours: 24
+        )
+        XCTAssertEqual(initial.coatName, "桃夭")
+        XCTAssertEqual(initial.coatKey, "apricot")
+        XCTAssertEqual(initial.kind, .stones(needed: 75))
+        XCTAssertFalse(initial.isMaxCoat)
+        XCTAssertEqual(initial.displayText, "距「桃夭」毛色还差 75 颗灵石（约 75 分钟）")
+
+        let affordable = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: [],
+            stoneBalance: 400,
+            unlockedTails: 1,
+            practiceHours: 25.0 / 60.0,
+            goalHours: 24
+        )
+        XCTAssertEqual(affordable.coatName, "桃夭")
+        XCTAssertEqual(affordable.kind, .stones(needed: 0))
+        XCTAssertFalse(affordable.isMaxCoat)
+        XCTAssertEqual(affordable.displayText, "已够兑换「桃夭」毛色（400 颗灵石）")
+
+        let tailCloser = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: [],
+            stoneBalance: 100,
+            unlockedTails: 1,
+            practiceHours: 3.0,
+            goalHours: 24
+        )
+        XCTAssertEqual(tailCloser.coatName, "紫藤")
+        XCTAssertEqual(tailCloser.coatKey, "wisteria")
+        XCTAssertEqual(tailCloser.kind, .tails(targetTails: 3, remainingMinutes: 48))
+        XCTAssertEqual(tailCloser.displayText, "距「紫藤」毛色还差 48 分钟（修到三尾）")
+
+        let tieFavorsStone = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: [],
+            stoneBalance: 352,
+            unlockedTails: 1,
+            practiceHours: 3.0,
+            goalHours: 24
+        )
+        XCTAssertEqual(tieFavorsStone.coatName, "桃夭")
+        XCTAssertEqual(tieFavorsStone.kind, .stones(needed: 48))
+
+        let stoneOwned: Set<String> = ["毛色:apricot", "毛色:dai", "毛色:maple", "毛色:jade"]
+        let nextTailCoat = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: stoneOwned,
+            stoneBalance: 1000,
+            unlockedTails: 1,
+            practiceHours: 25.0 / 60.0,
+            goalHours: 24
+        )
+        XCTAssertEqual(nextTailCoat.coatName, "紫藤")
+        XCTAssertEqual(nextTailCoat.coatKey, "wisteria")
+        XCTAssertEqual(nextTailCoat.kind, .tails(targetTails: 3, remainingMinutes: 203))
+        XCTAssertEqual(nextTailCoat.displayText, "距「紫藤」毛色还差 3 小时 23 分（修到三尾）")
+
+        let url = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let log = StudyLog(url: url)
+        _ = try log.save(StudyRecord(subject: "数学", completedAt: .now, seconds: 228 * 60, reminders: 0), goalHours: 24)
+        XCTAssertEqual(log.unlockedTails(goalHours: 24), 3)
+        try log.archive(name: "阿凝", goal: "二周目", goalHours: 24)
+        XCTAssertEqual(log.practice.minutes, 0)
+        XCTAssertEqual(log.unlockedTails(goalHours: 24), 3)
+
+        let afterArchive = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: stoneOwned,
+            stoneBalance: 0,
+            unlockedTails: log.unlockedTails(goalHours: 24),
+            practiceHours: Double(log.practice.minutes) / 60,
+            goalHours: 24
+        )
+        XCTAssertEqual(afterArchive.coatName, "竹青")
+        XCTAssertEqual(afterArchive.coatKey, "moon")
+        XCTAssertEqual(afterArchive.kind, .tails(targetTails: 6, remainingMinutes: 720))
+        XCTAssertEqual(afterArchive.displayText, "距「竹青」毛色还差 12 小时（修到六尾）")
+
+        let allUnlocked = PracticeRules.nextCoatProgress(
+            coats: coats,
+            ownedIDs: stoneOwned,
+            stoneBalance: 0,
+            unlockedTails: 9,
+            practiceHours: 24,
+            goalHours: 24
+        )
+        XCTAssertNil(allUnlocked.coatName)
+        XCTAssertNil(allUnlocked.coatKey)
+        XCTAssertEqual(allUnlocked.kind, .max)
+        XCTAssertTrue(allUnlocked.isMaxCoat)
+        XCTAssertEqual(allUnlocked.displayText, "8 款毛色已全部解锁")
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testAppPreferencesDefaultsAndResetCoverNewFlags() {
+        let defaults = UserDefaults.standard
+        let keys = ["retentionHookDismissed", "allowBackgroundFocus", "bgFocusHintShown"]
+        for key in keys { defaults.removeObject(forKey: key) }
+        defer {
+            for key in keys { defaults.removeObject(forKey: key) }
+        }
+
+        let prefs = AppPreferences()
+        XCTAssertFalse(prefs.retentionHookDismissed)
+        XCTAssertFalse(prefs.allowBackgroundFocus)
+        XCTAssertFalse(prefs.bgFocusHintShown)
+
+        prefs.retentionHookDismissed = true
+        prefs.allowBackgroundFocus = true
+        prefs.bgFocusHintShown = true
+        XCTAssertTrue(prefs.retentionHookDismissed)
+        XCTAssertTrue(prefs.allowBackgroundFocus)
+        XCTAssertTrue(prefs.bgFocusHintShown)
+
+        prefs.reset()
+        XCTAssertFalse(prefs.retentionHookDismissed)
+        XCTAssertFalse(prefs.allowBackgroundFocus)
+        XCTAssertFalse(prefs.bgFocusHintShown)
+    }
+    #endif
 
     private func temporaryFile() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
