@@ -51,6 +51,11 @@ struct ReminderDraft {
         let defaults = UserDefaults.standard
         let components = Calendar.current.dateComponents([.hour, .minute], from: time)
         if enabled {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["NINGSHEN_UI_REMINDER_DENIED"] == "1" {
+                throw ReminderError.permissionDenied
+            }
+            #endif
             let allowed = try await center.requestAuthorization(options: [.alert, .sound])
             guard allowed else { throw ReminderError.permissionDenied }
             let content = UNMutableNotificationContent()

@@ -208,6 +208,50 @@ final class AccessibilityFlowTests: XCTestCase {
         capture("ax5-settlement-scrolled", app)
     }
 
+    func testReminderDeniedInSettingsExplainsAndOffersSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "YES", "-reminderEnabled", "NO"]
+        app.launchEnvironment["NINGSHEN_UI_REMINDER_DENIED"] = "1"
+        app.launch()
+        app.buttons["tab-我的"].tap()
+        let reminder = app.buttons["editDailyReminder"]
+        XCTAssertTrue(reminder.waitForExistence(timeout: 5))
+        if !reminder.isHittable { app.swipeUp() }
+        reminder.tap()
+        let toggle = app.switches["dailyReminderSwitch"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.tap()
+        app.buttons["保存"].tap()
+        XCTAssertTrue(app.staticTexts["请在 iOS 设置中允许凝神发送通知。"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["openReminderSettings"].firstMatch.exists)
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.buttons["取消"].tap()
+    }
+
+    func testReminderDeniedDuringOnboardingShowsNoticeAndRecovery() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "NO"]
+        app.launchEnvironment["NINGSHEN_UI_REMINDER_DENIED"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["第一次见面"].waitForExistence(timeout: 8))
+        let consent = app.switches["我已阅读并同意隐私政策和用户协议"]
+        for _ in 0..<4 where !consent.isHittable { app.swipeUp() }
+        consent.tap()
+        let next = app.buttons["goalSetupNext"]
+        if !next.isHittable { app.swipeUp() }
+        next.tap()
+        XCTAssertTrue(app.staticTexts["定一个修行目标"].waitForExistence(timeout: 5))
+        let finish = app.buttons["开始修行"]
+        for _ in 0..<4 where !finish.isHittable { app.swipeUp() }
+        finish.tap()
+        XCTAssertTrue(app.staticTexts["onboardingReminderNotice"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["openReminderSettings"].firstMatch.exists)
+        XCTAssertEqual(app.switches["每天提醒我"].value as? String, "0")
+        finish.tap()
+        XCTAssertTrue(app.buttons["startFocus"].waitForExistence(timeout: 8))
+    }
+
     private func capture(_ name: String, _ app: XCUIApplication) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
