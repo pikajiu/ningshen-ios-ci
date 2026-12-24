@@ -10,7 +10,11 @@ struct ReminderDraft {
 
     init(defaultEnabled: Bool = false) {
         let defaults = UserDefaults.standard
-        enabled = defaults.object(forKey: "reminderEnabled") as? Bool ?? defaultEnabled
+        if defaults.object(forKey: "reminderEnabled") != nil {
+            enabled = defaults.bool(forKey: "reminderEnabled")
+        } else {
+            enabled = defaultEnabled
+        }
         let saved = defaults.string(forKey: "reminderTime") ?? "19:30"
         let parts = saved.split(separator: ":").compactMap { Int($0) }
         time = Calendar.current.date(bySettingHour: parts.first ?? 19, minute: parts.last ?? 30,
