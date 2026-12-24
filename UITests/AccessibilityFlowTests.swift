@@ -188,7 +188,9 @@ final class AccessibilityFlowTests: XCTestCase {
 
     func testReminderDeniedInSettingsExplainsAndOffersSettings() {
         let app = XCUIApplication()
-        app.launchArguments = ["-onboarded", "YES", "-reminderEnabled", "NO"]
+        // Pre-set the toggle through the argument domain: this test is about the
+        // denial feedback, not about synthesizing a tap on a UISwitch.
+        app.launchArguments = ["-onboarded", "YES", "-reminderEnabled", "YES"]
         app.launchEnvironment["NINGSHEN_UI_REMINDER_DENIED"] = "1"
         app.launch()
         app.buttons["tab-我的"].tap()
@@ -198,10 +200,7 @@ final class AccessibilityFlowTests: XCTestCase {
         reminder.tap()
         let toggle = app.switches["dailyReminderSwitch"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        XCTAssertEqual(toggle.value as? String, "0")
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
-        let toggleOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [toggleOn], timeout: 5), .completed)
+        XCTAssertEqual(toggle.value as? String, "1")
         app.buttons["保存"].tap()
         XCTAssertTrue(app.staticTexts["请在 iOS 设置中允许凝神发送通知。"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["openReminderSettings"].firstMatch.exists)

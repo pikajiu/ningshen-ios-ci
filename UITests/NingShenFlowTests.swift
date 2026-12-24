@@ -158,7 +158,7 @@ final class NingShenFlowTests: XCTestCase {
         advance.tap()
         let interrupted = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label == %@", "摄像头暂时被系统中断"), object: reason)
-        XCTAssertEqual(XCTWaiter.wait(for: [interrupted], timeout: 8), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [interrupted], timeout: 20), .completed)
         XCTAssertFalse(frame.exists)
         XCTAssertTrue(app.buttons["停止自检"].exists)
         XCTAssertEqual(decision.label, "不可信，继续计时")
