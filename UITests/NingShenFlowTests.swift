@@ -238,6 +238,7 @@ final class NingShenFlowTests: XCTestCase {
 
     func testFirstRunCreatesGoal() {
         let app = XCUIApplication()
+        app.launchEnvironment["NINGSHEN_UI_RESET_ONBOARDING"] = "1"
         app.launch()
         let heading = app.staticTexts["第一次见面"]
         XCTAssertTrue(heading.waitForExistence(timeout: 8))

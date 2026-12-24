@@ -3,6 +3,14 @@ import WidgetKit
 
 @main
 struct NingShenApp: App {
+    init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NINGSHEN_UI_RESET_ONBOARDING"] == "1" {
+            UserDefaults.standard.removeObject(forKey: "onboarded")
+        }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG || NINGSHEN_USB_CAMERA_TEST
@@ -515,8 +523,7 @@ struct StudyHome: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("startFocus")
-            .accessibilityLabel("开始专注")
-            .accessibilityValue(startChoiceValue)
+            .accessibilityLabel("开始专注，\(startChoiceValue)")
             Button { showPicker = true } label: {
                 Label(prefs.subject, systemImage: "chevron.down")
                     .labelStyle(SubjectLabel())
@@ -524,9 +531,8 @@ struct StudyHome: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("focusPicker")
-            .accessibilityLabel("科目和时长")
-            .accessibilityValue(startChoiceValue)
-            .accessibilityHint("双击打开科目和时长选择")
+            .accessibilityLabel("科目和时长，\(startChoiceValue)")
+            .accessibilityHint("双击更改科目和时长")
         }
         .frame(maxWidth: .infinity)
     }
@@ -769,8 +775,7 @@ struct FocusPicker: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Ink.paper)
-        .accessibilityLabel("开始专注")
-        .accessibilityValue(startChoiceValue)
+        .accessibilityLabel("开始专注，\(startChoiceValue)")
         .accessibilityIdentifier("startFocus")
     }
 

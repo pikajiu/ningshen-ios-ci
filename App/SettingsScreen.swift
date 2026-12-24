@@ -608,6 +608,9 @@ private struct SettingsEditor: View {
                     dismiss()
                 } catch {
                     SupportDiagnostics.record("设置每日提醒失败")
+                    #if DEBUG
+                    print("NINGSHEN_REMINDER_SAVE_FAILED", error.localizedDescription)
+                    #endif
                     status = error.localizedDescription
                     if let reminderError = error as? ReminderDraft.ReminderError {
                         switch reminderError {
