@@ -496,12 +496,13 @@ final class NingShenFlowTests: XCTestCase {
         for option in ["温柔", "严格", "幽默"] {
             XCTAssertTrue(app.buttons[option].waitForExistence(timeout: 5), "missing tone option: \(option)")
         }
-        let nextTone = ["温柔", "严格", "幽默"].first { $0 != originalTone } ?? "严格"
+        let currentTone: String = originalTone ?? "温柔"
+        let nextTone: String = ["温柔", "严格", "幽默"].first(where: { $0 != currentTone }) ?? "严格"
         app.buttons[nextTone].tap()
         XCTAssertEqual(tone.value as? String, nextTone)
         tone.tap()
-        XCTAssertTrue(app.buttons[originalTone ?? "温柔"].waitForExistence(timeout: 5))
-        app.buttons[originalTone ?? "温柔"].tap()
+        XCTAssertTrue(app.buttons[currentTone].waitForExistence(timeout: 5))
+        app.buttons[currentTone].tap()
         XCTAssertEqual(tone.value as? String, originalTone)
         capture("06-settings", app)
         let cameraCheck = app.buttons["openCameraCheck"]
