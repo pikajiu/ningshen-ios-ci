@@ -212,14 +212,12 @@ struct FocusScreen: View {
                 Text("现在就结束吗？")
                     .font(.title2)
                     .accessibilityAddTraits(.isHeader)
-                Text("不满 5 分钟的专注\n不会计入修为")
+                Text(clock.focused < 300 ? "不满 5 分钟的专注\n不会计入修为" : "结束后会马上结算这次专注。")
                     .font(.body)
                     .foregroundStyle(Ink.muted)
                     .multilineTextAlignment(.center)
                 Button("再坚持一下", action: continueFocus).buttonStyle(StudyButton())
-                Button {
-                    dismiss()
-                } label: {
+                Button(action: confirmEnd) {
                     Text("结束本次").frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -237,7 +235,7 @@ struct FocusScreen: View {
         VStack(spacing: 14) {
             HStack {
                 Text("\(plan.subject) · 第 \(log.todaySessionCount + 1) 个番茄")
-                    .font(.system(size: tablet ? 22 : 16, weight: .medium))
+                    .scaledFont(tablet ? 22 : 16, weight: .medium, relativeTo: tablet ? .title2 : .callout)
                 Spacer()
                 Button {
                     wake()
@@ -248,6 +246,7 @@ struct FocusScreen: View {
                         Image(systemName: "waveform").font(.title3)
                             .frame(width: 44, height: 44)
                             .background(Ink.color(0x23201C), in: Circle())
+                            .overlay(Circle().strokeBorder(Ink.line))
                         Text(prefs.noise == .off ? "关" : prefs.noise.title)
                             .font(.caption).foregroundStyle(Ink.muted)
                     }
@@ -260,7 +259,7 @@ struct FocusScreen: View {
             if countdown > 0 {
                 VStack(spacing: 16) {
                     Text("\(countdown)")
-                        .font(.system(size: 88, weight: .light)).monospacedDigit()
+                        .scaledFont(88, weight: .light, relativeTo: .largeTitle).monospacedDigit()
                         .opacity(preparingCamera ? 0 : 1)
                         .accessibilityHidden(preparingCamera)
                     Text("坐好，马上开始").font(.subheadline).foregroundStyle(Ink.muted)
@@ -291,7 +290,7 @@ struct FocusScreen: View {
         VStack(spacing: tablet ? 18 : 14) {
             if tablet { Text(statusText).font(.body).foregroundStyle(Ink.muted) }
             Text(clockString(clock.displayedSeconds))
-                .font(.system(size: wide ? 128 : tablet ? 138 : 52, weight: .light))
+                .scaledFont(wide ? 128 : tablet ? 138 : 52, weight: .light, relativeTo: .largeTitle)
                 .monospacedDigit()
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -335,7 +334,19 @@ struct FocusScreen: View {
             .accessibilityIdentifier("holdToStop")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { requestEnd() }
-            Text("按住结束").font(.footnote).foregroundStyle(Ink.muted)
+            Text("按住一点五秒结束").font(.footnote).foregroundStyle(Ink.muted)
+            Button { requestEndByButton() } label: {
+                Text("结束专注")
+                    .font(.subheadline)
+                    .frame(minWidth: 92, minHeight: 44)
+                    .overlay(Capsule().strokeBorder(Ink.line))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Ink.muted)
+            .accessibilityLabel("结束专注")
+            .accessibilityHint("双击后确认结束本轮专注")
+            .accessibilityIdentifier("endFocusButton")
         }
     }
 
@@ -518,7 +529,7 @@ struct FocusScreen: View {
                 settlementSeal(size: 96)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("功课已毕").font(.system(size: 40, weight: .bold)).tracking(6)
+                    Text("功课已毕").scaledFont(40, weight: .bold, relativeTo: .largeTitle).tracking(6)
                         .accessibilityAddTraits(.isHeader)
                     if settlement?.reachedGoal == true {
                         Text("今天的目标完成了").foregroundStyle(Ink.accent)
@@ -531,7 +542,7 @@ struct FocusScreen: View {
                     settlementMinutes(record, tablet: true)
                     Text("走神 \(record.reminders) 次，离开的时间不计入 · 切屏 \(record.switches ?? 0) 次")
                         .font(.subheadline).foregroundStyle(Ink.muted)
-                    Text("修为 +\(settlement?.gain ?? 0)").font(.system(size: 22, weight: .bold))
+                    Text("修为 +\(settlement?.gain ?? 0)").scaledFont(22, weight: .bold, relativeTo: .title2)
                     Text(settlementTailLabel).font(.footnote).foregroundStyle(Ink.muted)
                     GeometryReader { geometry in
                         Capsule().fill(Ink.paper).overlay(alignment: .leading) {
@@ -567,9 +578,9 @@ struct FocusScreen: View {
     private func settlementMinutes(_ record: StudyRecord, tablet: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: tablet ? 10 : 6) {
             SettlementMinuteCount(minutes: shownMinutes)
-                .font(.system(size: tablet ? 140 : 64, weight: tablet ? .bold : .light))
+                .scaledFont(tablet ? 140 : 64, weight: tablet ? .bold : .light, relativeTo: .largeTitle)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-            Text("分钟").font(.system(size: tablet ? 26 : 18)).fixedSize()
+            Text("分钟").scaledFont(tablet ? 26 : 18, relativeTo: tablet ? .title : .body).fixedSize()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(record.minutes) 分钟")
@@ -669,6 +680,13 @@ struct FocusScreen: View {
                         .font(.footnote)
                         .foregroundStyle(Ink.accent)
                         .accessibilityIdentifier("tomorrowReminderStatus")
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        Link("去设置开启通知", destination: url)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Ink.gold)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("openReminderSettings")
+                    }
                 }
                 Button {
                     enableTomorrowReminder(at: record.completedAt)
@@ -849,7 +867,7 @@ struct FocusScreen: View {
                             .tracking(2).foregroundStyle(Ink.muted)
                     }
                     Text(tablet || seconds > 0 ? clockString(seconds) : "休息好了")
-                        .font(.system(size: tablet ? 160 : 48, weight: .light)).monospacedDigit()
+                        .scaledFont(tablet ? 160 : 48, weight: .light, relativeTo: .largeTitle).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.45)
                     Text("阿凝也伸个懒腰")
                         .font(tablet ? .title2 : .body)
@@ -994,10 +1012,10 @@ struct FocusScreen: View {
             Text("第 \(tailNumber) 尾")
                 .font(tablet ? .body : .footnote).tracking(tablet ? 4 : 6).foregroundStyle(Ink.color(0xCDAE73))
             Text("修得第\(tailNumber)尾")
-                .font(.system(size: tablet ? 64 : 30, weight: tablet ? .bold : .medium))
+                .scaledFont(tablet ? 64 : 30, weight: tablet ? .bold : .medium, relativeTo: tablet ? .largeTitle : .title)
                 .tracking(tablet ? 8 : 4).lineLimit(1).minimumScaleFactor(0.5)
             Text("与阿凝静坐 \(Int((Double(log.practice.minutes) / 60).rounded())) 小时")
-                .font(tablet ? .system(size: 18) : .footnote).foregroundStyle(Ink.color(0xA99D90))
+                .font(tablet ? .body : .footnote).foregroundStyle(Ink.color(0xA99D90))
             if tablet {
                 HStack(spacing: 6) {
                     ForEach(1...9, id: \.self) { tail in
@@ -1300,6 +1318,18 @@ struct FocusScreen: View {
         }
     }
 
+    /// A regular, tappable alternative to the long-press gesture (P2-07).
+    private func requestEndByButton() {
+        wake()
+        clock.dismissReminder()
+        endConfirmation = true
+    }
+
+    private func confirmEnd() {
+        endConfirmation = false
+        if clock.focused < 300 { dismiss() } else { finish() }
+    }
+
     private func continueFocus() {
         endConfirmation = false
         wake()
@@ -1360,7 +1390,7 @@ private struct Seal: View {
             Text(top)
             Text(bottom)
         }
-        .font(.system(size: 21, weight: .black))
+        .scaledFont(21, weight: .black, relativeTo: .title3)
         .tracking(2)
         .foregroundStyle(Ink.color(0xC2462B))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1504,10 +1534,10 @@ struct MemoryCardArtwork: View {
             }
             AningFox(tails: tails, coat: coat, cushion: cushion, ornament: ornament)
                 .frame(width: 210).frame(maxWidth: .infinity).padding(.top, -14)
-            Text(caption).font(.system(size: 16, weight: .medium)).lineSpacing(4)
+            Text(caption).scaledFont(16, weight: .medium, relativeTo: .callout).lineSpacing(4)
             Rectangle().fill(Ink.color(0xE4DACB)).frame(height: 1).padding(.top, 16)
             HStack {
-                Text("凝神").font(.system(size: 16, weight: .bold)).tracking(4)
+                Text("凝神").scaledFont(16, weight: .bold, relativeTo: .callout).tracking(4)
                 Spacer()
                 Text("和白狐一起静坐自习").font(.caption2).foregroundStyle(Ink.color(0x6E645B))
             }.padding(.top, 12)

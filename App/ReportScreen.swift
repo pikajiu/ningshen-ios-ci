@@ -112,7 +112,7 @@ struct ReportScreen: View {
                         emptyReport
                     } else {
                         Text("今天的专注").font(.title2.bold())
-                        subjects(records)
+                        dayChart(records)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 20) {
@@ -144,8 +144,8 @@ struct ReportScreen: View {
                 }
                 .studyCard()
             } else {
-                monthCalendar(selection, minutes: minutes, cellHeight: tablet ? 64 : 36)
-                    .studyCard()
+                monthCalendar(selection, minutes: minutes, cellHeight: tablet ? 64 : 44)
+                    .studyCard(horizontal: tablet ? 16 : 8)
                 if let day = selectedDay, day >= selection.start, day < selection.end {
                     selectedDayReport(day, inline: false)
                 }
@@ -190,7 +190,7 @@ struct ReportScreen: View {
         return VStack(alignment: .leading, spacing: 16) {
             Text(label).font(.subheadline)
             Text(PracticeRules.duration(minutes))
-                .font(.system(size: 48, weight: .bold)).monospacedDigit()
+                .scaledFont(48, weight: .bold, relativeTo: .largeTitle).monospacedDigit()
                 .lineLimit(2).minimumScaleFactor(0.65)
             Text(subtitle).font(.subheadline)
             Text(streakLabel).font(.subheadline)
@@ -236,6 +236,7 @@ struct ReportScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(period == item ? Ink.paper : Ink.muted)
                         .background(period == item ? Ink.text : Ink.soft, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(period == item ? Color.clear : Ink.controlLine))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(period == item ? .isSelected : [])
@@ -270,7 +271,7 @@ struct ReportScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("今天有效学习").font(.subheadline).foregroundStyle(Ink.muted)
             Text(PracticeRules.duration(records.reduce(0) { $0 + $1.minutes }))
-                .font(.system(size: 36, weight: .light)).monospacedDigit()
+                .scaledFont(36, weight: .light, relativeTo: .largeTitle).monospacedDigit()
             Text("专注 \(records.count) 次 · 走神 \(records.reduce(0) { $0 + $1.reminders }) 次")
                 .font(.subheadline).foregroundStyle(Ink.muted)
         }
@@ -301,7 +302,7 @@ struct ReportScreen: View {
                             .frame(height: height * CGFloat(values[index]) / CGFloat(peak))
                             .frame(height: height, alignment: .bottom)
                         Text(weekdays[index]).font(.caption)
-                        Text(index == todayIndex ? "今天" : " ").font(.system(size: 10))
+                        Text(index == todayIndex ? "今天" : " ").scaledFont(10, relativeTo: .caption2)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
@@ -316,7 +317,9 @@ struct ReportScreen: View {
 
     private func monthCalendar(_ interval: DateInterval, minutes: Int, cellHeight: CGFloat) -> some View {
         let totals = log.dailyMinutes
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+        // A phone calendar uses the full card width: 7 * 44pt still fits at 375pt.
+        let narrow = cellHeight < 60
+        let columns = Array(repeating: GridItem(.flexible(), spacing: narrow ? 0 : 6), count: 7)
         let offset = (calendar.component(.weekday, from: interval.start) + 5) % 7
         let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 0
         let today = calendar.startOfDay(for: self.today)
@@ -343,9 +346,9 @@ struct ReportScreen: View {
                 .buttonStyle(.plain)
                 .disabled(monthOffset == 0).opacity(monthOffset == 0 ? 0.35 : 1)
             }
-            Text(PracticeRules.duration(minutes)).font(.system(size: 36, weight: .light))
+            Text(PracticeRules.duration(minutes)).scaledFont(36, weight: .light, relativeTo: .largeTitle)
             Text("学习 \(studiedDays) 天").font(.footnote).foregroundStyle(Ink.muted)
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: narrow ? 4 : 6) {
                 ForEach(weekdays, id: \.self) { Text($0).font(.caption).foregroundStyle(Ink.muted) }
                 ForEach(0..<(count + offset), id: \.self) { index in
                     if index < offset {
@@ -355,6 +358,8 @@ struct ReportScreen: View {
                         Button { selectedDay = date } label: {
                             Text("\(index - offset + 1)")
                                 .font(.caption)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                                 .frame(maxWidth: .infinity, minHeight: cellHeight)
                                 .foregroundStyle(minutes >= 60 ? Ink.paper : Ink.text)
                                 .background(Ink.reportHeat[ReportRules.heatLevel(minutes: minutes)], in: RoundedRectangle(cornerRadius: 8))
@@ -369,7 +374,30 @@ struct ReportScreen: View {
                     }
                 }
             }
+            heatLegend
         }
+    }
+
+    private var heatLegend: some View {
+        let labels = ["0", "<30", "<60", "<120", "120+"]
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("每日学习分钟").font(.caption2).foregroundStyle(Ink.muted)
+            HStack(spacing: 8) {
+                ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Ink.reportHeat[index])
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Ink.muted.opacity(0.35), lineWidth: 0.5))
+                            .frame(width: 12, height: 12)
+                        Text(label).font(.caption2).foregroundStyle(Ink.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("图例：每日学习分钟，0、少于30、少于60、少于120、120以上，颜色越深学习越久")
+        .accessibilityIdentifier("reportHeatLegend")
     }
 
     private var month: Date {
@@ -396,14 +424,13 @@ struct ReportScreen: View {
         "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
     }
 
+    /// The subject breakdown for the whole period is rendered exactly once by the caller.
     @ViewBuilder private func selectedDayReport(_ day: Date, inline: Bool) -> some View {
         let records = log.records.filter { $0.day(in: calendar) == calendar.startOfDay(for: day) }
         if inline {
             selectedDaySummary(day, records: records)
-            subjects(records, columns: 2)
         } else {
             selectedDaySummary(day, records: records).studyCard()
-            if !records.isEmpty { subjects(records) }
         }
     }
 

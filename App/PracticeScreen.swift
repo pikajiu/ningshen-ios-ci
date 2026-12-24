@@ -74,7 +74,7 @@ struct PracticeScreen: View {
 
     private func header(tablet: Bool) -> some View {
         HStack(spacing: 10) {
-            Text("修行").font(.system(size: tablet ? 40 : 26, weight: .bold))
+            Text("修行").scaledFont(tablet ? 40 : 26, weight: .bold, relativeTo: tablet ? .largeTitle : .title)
                 .tracking(tablet ? 6 : 0).accessibilityAddTraits(.isHeader)
             Spacer()
             Text(examDays.map { "\(prefs.examName.isEmpty ? "考试" : prefs.examName) · 离考试 \($0) 天" } ?? "长期修行")
@@ -92,7 +92,7 @@ struct PracticeScreen: View {
             }.frame(maxWidth: .infinity, minHeight: 200)
             VStack(spacing: 8) {
                 HStack {
-                    Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])").font(.system(size: 17, weight: .medium))
+                    Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])").scaledFont(17, weight: .medium, relativeTo: .body)
                     Spacer()
                     Text("修为 \(hoursLabel) / \(PracticeRules.thresholds(prefs.goalHours)[min(8, tails)].formatted()) 小时")
                         .font(.caption).foregroundStyle(Ink.muted)
@@ -167,7 +167,7 @@ struct PracticeScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("修为").font(.subheadline)
                 Text("\(hoursLabel) / \(prefs.goalHours.formatted()) 小时")
-                    .font(.system(size: horizontal ? 30 : 38, weight: .bold))
+                    .scaledFont(horizontal ? 30 : 38, weight: .bold, relativeTo: .largeTitle)
                     .lineLimit(1).minimumScaleFactor(0.56)
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -287,17 +287,23 @@ struct StudyPage<Content: View, HeaderAccessory: View>: View {
             HStack(spacing: 8) {
                 if detail {
                     Button { dismiss() } label: {
-                        Image(systemName: horizontalSize == .regular ? "chevron.left" : "arrow.left")
-                            .font(.system(size: horizontalSize == .regular ? 17 : 23, weight: .medium))
-                            .frame(width: 44, height: 44)
-                            .background(horizontalSize == .regular ? Ink.soft : Color.clear, in: Circle())
-                            .contentShape(Rectangle())
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                                .scaledFont(horizontalSize == .regular ? 17 : 20, weight: .medium, relativeTo: horizontalSize == .regular ? .body : .title3)
+                            if horizontalSize != .regular {
+                                Text("返回").scaledFont(15, relativeTo: .subheadline)
+                            }
+                        }
+                        .padding(.horizontal, horizontalSize == .regular ? 0 : 6)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(horizontalSize == .regular ? Ink.soft : Color.clear, in: Capsule())
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("返回")
                     .accessibilityIdentifier("studyPageBack")
                 }
-                Text(title).font(.system(size: detail && horizontalSize == .regular ? 34 : 26, weight: .bold))
+                Text(title).scaledFont(detail && horizontalSize == .regular ? 34 : 26, weight: .bold, relativeTo: detail && horizontalSize == .regular ? .largeTitle : .title)
                     .accessibilityAddTraits(.isHeader)
                 headerAccessory
             }
@@ -363,7 +369,7 @@ struct FoxBookScreen: View {
                 .frame(width: size)
             VStack(alignment: horizontal ? .leading : .center, spacing: 12) {
                 Text("\(prefs.foxName) · \(PracticeRules.names[tails - 1])")
-                    .font(.system(size: tablet ? 28 : 22, weight: .medium))
+                    .scaledFont(tablet ? 28 : 22, weight: .medium, relativeTo: .title)
                 Text(prefs.examDate.map { "\(prefs.examName) · \(PracticeRules.dayKey(for: $0, calendar: log.calendar))" } ?? "长期修行")
                     .font(.footnote).foregroundStyle(Ink.muted)
                 let progress = (floor(hours * 10) / 10).formatted()
@@ -500,7 +506,7 @@ struct LeaveScreen: View {
         return layout {
             Text("可请假").font(.subheadline).opacity(0.75)
             Text("\(log.availableLeave) 天")
-                .font(.system(size: wide ? 72 : tablet ? 60 : 36, weight: tablet ? .bold : .light))
+                .scaledFont(wide ? 72 : tablet ? 60 : 36, weight: tablet ? .bold : .light, relativeTo: .largeTitle)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             Text("每学满 10 小时换 1 天假，最多存 7 天。请假那天不算断签，也不会让尾巴变暗。")
                 .font(.footnote).opacity(0.75)
@@ -550,6 +556,7 @@ struct LeaveScreen: View {
         Button { days += change } label: {
             Text(title).font(.title3).frame(width: 44, height: 44)
                 .background(Ink.soft, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.controlLine))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -586,6 +593,7 @@ struct LeaveScreen: View {
             Text(title).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(tomorrow == value ? Ink.paper : Ink.text)
                 .background(tomorrow == value ? Ink.text : Ink.soft, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tomorrow == value ? Color.clear : Ink.controlLine))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(tomorrow == value ? .isSelected : [])
@@ -677,7 +685,7 @@ struct DecorScreen: View {
             foxPreview(size: size)
             VStack(spacing: 10) {
                 if let preview {
-                    Text(preview.title).font(.system(size: tablet ? 28 : 20, weight: .bold))
+                    Text(preview.title).scaledFont(tablet ? 28 : 20, weight: .bold, relativeTo: tablet ? .title : .title3)
                         .accessibilityIdentifier("shopPreviewTitle")
                     Text(preview.subtitle).font(.footnote).foregroundStyle(Ink.muted)
                     shopAction(preview)
@@ -784,7 +792,7 @@ struct DecorScreen: View {
                 thumbnail(item).scaleEffect(tablet ? 1.35 : 1)
                     .frame(height: tablet ? 86 : 50)
                     .allowsHitTesting(false)
-                Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(item.title).scaledFont(14, weight: .medium, relativeTo: .subheadline).lineLimit(1).minimumScaleFactor(0.8)
                 Text(label).font(.caption2).lineLimit(1)
                     .foregroundStyle(applied ? Ink.accent : item.cost > 0 && !owned ? Ink.gold : Ink.muted)
             }

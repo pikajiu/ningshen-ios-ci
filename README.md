@@ -39,3 +39,9 @@ SwiftUI 工程，最低支持 iOS 16。适配 iPhone 和 iPad。iOS 旧版的本
 | 切到后台，返回后重新开始自检 | 后台停止取帧。重新自检会建立新的基准。 |
 
 自检与专注使用同一相机、Vision 识别、判定规则和计时逻辑。页面保留最近 24 条状态变更及其发生秒数，可以主动分享文本给测试人员。自检不保存画面，也不会生成学习记录。回归测试包含真实图片经过 Vision 的检测和判定逻辑，前置摄像头和系统权限仍需真机验收。
+
+## 设计与可访问性决策
+
+- iPhone 只支持竖屏（见 `project.yml` 的 `UISupportedInterfaceOrientations`）：凝神的主场景是单手竖持专注，iPhone 横屏暂未适配；iPad 支持四个方向。
+- App 内的定制字号都经 `App/Typography.swift` 的 `scaledFont`（`@ScaledMetric`）跟随 Dynamic Type；大号展示数字允许收窄，正文与操作不设上限。
+- 文字色、月历热力色阶对 WCAG AA（4.5:1）的对比度由 `Tests/AccessibilityPaletteTests.swift` 锁定；`AccessibilityFlowTests` 覆盖大字号截图、44pt 触控目标、VoiceOver 值、设置菜单、反馈关闭入口与免长按结束专注。

@@ -23,9 +23,13 @@ enum Ink {
     static let muted = adaptive(0x6E645B, 0xA99D90)
     static let accent = adaptive(0xA93A22, 0xE0664A)
     static let line = adaptive(0xE4DACB, 0x3A342E)
-    static let gold = adaptive(0xB08F55, 0xCDAE73)
+    // Outlines for interactive controls: >= 3:1 against paper, card and soft.
+    static let controlLine = adaptive(0x7F7362, 0x82786A)
+    // Light gold is a text color: at least 4.5:1 on paper, card and soft (locked by tests).
+    static let gold = adaptive(0x7E5E2E, 0xCDAE73)
+    // Level 3 keeps its caption text readable in both appearances (>= 4.5:1).
     static let reportHeat = [line, adaptive(0xDCCDB3, 0x4F4436), adaptive(0xC2A77F, 0x6E5C44),
-                             adaptive(0x94744A, 0x96794F), adaptive(0x5E4630, 0xC4A06A)]
+                             adaptive(0x7E5E2E, 0x9C7F52), adaptive(0x5E4630, 0xC4A06A)]
 
     static func color(_ hex: Int) -> Color { Color(uiColor: uiColor(hex)) }
 
@@ -44,7 +48,7 @@ struct StudyHome: View {
         case study = "学习", practice = "修行", me = "我的"
         var icon: String {
             switch self {
-            case .study: return "circle"
+            case .study: return "book"
             case .practice: return "leaf"
             case .me: return "person"
             }
@@ -53,6 +57,8 @@ struct StudyHome: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .title) private var startDiameter: CGFloat = 176
+    @ScaledMetric(relativeTo: .title) private var denseStartDiameter: CGFloat = 148
     @StateObject private var log = StudyLog()
     @State private var tab = Tab.study
     @State private var plan: FocusPlan?
@@ -170,7 +176,10 @@ struct StudyHome: View {
                 ForEach(Tab.allCases, id: \.self) { destination in
                     Button { tab = destination } label: {
                         VStack(spacing: 6) {
-                            Text(destination.rawValue).font(.system(size: 14, weight: tab == destination ? .bold : .regular))
+                            Image(systemName: destination.icon)
+                                .scaledFont(15, relativeTo: .footnote)
+                                .accessibilityHidden(true)
+                            Text(destination.rawValue).scaledFont(14, weight: tab == destination ? .bold : .regular, relativeTo: .footnote)
                                 .foregroundStyle(tab == destination ? Ink.text : Ink.muted)
                             Capsule().fill(tab == destination ? Ink.text : Color.clear).frame(width: 16, height: 2)
                         }
@@ -194,7 +203,7 @@ struct StudyHome: View {
                 Button { tab = destination } label: {
                     VStack(spacing: 6) {
                         Image(systemName: destination.icon).font(.title3)
-                        Text(destination.rawValue).font(.system(size: 14))
+                        Text(destination.rawValue).scaledFont(14, relativeTo: .footnote)
                     }
                     .frame(width: 72, height: 72)
                     .foregroundStyle(tab == destination ? Ink.paper : Ink.muted)
@@ -288,9 +297,9 @@ struct StudyHome: View {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(homeDateLabel)
-                        .font(.system(size: 15)).tracking(1).foregroundStyle(Ink.muted)
+                        .scaledFont(15, relativeTo: .subheadline).tracking(1).foregroundStyle(Ink.muted)
                     Text("\(greeting)，接着修行吧")
-                        .font(.system(size: 34, weight: .bold)).minimumScaleFactor(0.65)
+                        .scaledFont(34, weight: .bold, relativeTo: .largeTitle).minimumScaleFactor(0.65)
                 }
                 Spacer()
                 Button { prefs.noise = prefs.noise.next } label: {
@@ -354,14 +363,14 @@ struct StudyHome: View {
         let chartScale = max(60, goalMinutes, Double(values.max() ?? 0))
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("这一周").font(.system(size: 15, weight: .bold))
+                Text("这一周").scaledFont(15, weight: .bold, relativeTo: .subheadline)
                 Spacer()
                 NavigationLink("学习报告 ›") { ReportScreen(log: log) }
-                    .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                    .scaledFont(13, relativeTo: .footnote).foregroundStyle(Ink.muted)
                     .frame(minHeight: 44).contentShape(Rectangle())
             }
             if log.loadFailed {
-                Text("暂时读不到学习记录").font(.system(size: 13)).foregroundStyle(Ink.muted)
+                Text("暂时读不到学习记录").scaledFont(13, relativeTo: .footnote).foregroundStyle(Ink.muted)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
                     ForEach(values.indices, id: \.self) { index in
@@ -373,7 +382,7 @@ struct StudyHome: View {
                             RoundedRectangle(cornerRadius: 8).fill(color)
                                 .frame(maxWidth: 30)
                                 .frame(height: CGFloat(height))
-                            Text(weekdays[index]).font(.system(size: 12))
+                            Text(weekdays[index]).scaledFont(12, relativeTo: .caption)
                                 .foregroundStyle(index == todayIndex ? Ink.text : Ink.muted)
                         }
                         .frame(maxWidth: .infinity)
@@ -409,14 +418,14 @@ struct StudyHome: View {
         let ratio = min(1, Double(log.todayMinutes) / max(1, prefs.dailyGoal * 60))
         return VStack(alignment: .leading, spacing: tablet ? 14 : 8) {
             if !tablet {
-                Text(homeDateLabel).font(.system(size: 14)).foregroundStyle(Ink.muted)
+                Text(homeDateLabel).scaledFont(14, relativeTo: .footnote).foregroundStyle(Ink.muted)
             }
             Text(tablet ? "今天已专注" : "今天")
-                .font(.system(size: tablet ? 14 : 15))
+                .scaledFont(tablet ? 14 : 15, relativeTo: .subheadline)
                 .foregroundStyle(Ink.muted)
                 .padding(.top, tablet ? 0 : 12)
             Text(PracticeRules.duration(log.todayMinutes))
-                .font(.system(size: tablet ? 54 : 40, weight: tablet ? .bold : .medium))
+                .scaledFont(tablet ? 54 : 40, weight: tablet ? .bold : .medium, relativeTo: .largeTitle)
                 .minimumScaleFactor(tablet ? 0.6 : 1).lineLimit(tablet ? 1 : nil)
                 .monospacedDigit()
             GeometryReader { geometry in
@@ -431,7 +440,7 @@ struct StudyHome: View {
                 Spacer()
                 Text("\(Int((ratio * 100).rounded()))%").monospacedDigit()
             }
-            .font(.system(size: 13))
+            .scaledFont(13, relativeTo: .footnote)
             .foregroundStyle(Ink.muted)
         }
     }
@@ -446,26 +455,26 @@ struct StudyHome: View {
         return VStack(alignment: .leading, spacing: tablet ? 14 : 6) {
             if tablet {
                 HStack {
-                    Text(prefs.examName).font(.system(size: 15, weight: .bold))
+                    Text(prefs.examName).scaledFont(15, weight: .bold, relativeTo: .subheadline)
                     Spacer()
                     Text(PracticeRules.dayKey(for: exam, calendar: calendar))
-                        .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                        .scaledFont(13, relativeTo: .footnote).foregroundStyle(Ink.muted)
                 }
             } else {
-                Text("\(prefs.examName) · \(dateLabel)").font(.system(size: 15, weight: .medium))
+                Text("\(prefs.examName) · \(dateLabel)").scaledFont(15, weight: .medium, relativeTo: .subheadline)
             }
             if days == 0 {
                 Text("今天考试")
-                    .font(.system(size: tablet ? 36 : 28, weight: tablet ? .bold : .medium))
+                    .scaledFont(tablet ? 36 : 28, weight: tablet ? .bold : .medium, relativeTo: tablet ? .largeTitle : .title)
                     .foregroundStyle(Ink.accent)
-                Text("阿凝陪你，稳稳发挥").font(.system(size: 13)).foregroundStyle(Ink.muted)
+                Text("阿凝陪你，稳稳发挥").scaledFont(13, relativeTo: .footnote).foregroundStyle(Ink.muted)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: tablet ? 10 : 8) {
-                    Text("还有").font(.system(size: tablet ? 15 : 14)).foregroundStyle(Ink.muted)
+                    Text("还有").scaledFont(tablet ? 15 : 14, relativeTo: .subheadline).foregroundStyle(Ink.muted)
                     Text("\(days)")
-                        .font(.system(size: tablet ? 56 : 40, weight: tablet ? .bold : .light))
+                        .scaledFont(tablet ? 56 : 40, weight: tablet ? .bold : .light, relativeTo: .largeTitle)
                         .monospacedDigit().foregroundStyle(Ink.accent)
-                    Text("天").font(.system(size: tablet ? 15 : 14)).foregroundStyle(Ink.muted)
+                    Text("天").scaledFont(tablet ? 15 : 14, relativeTo: .subheadline).foregroundStyle(Ink.muted)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("还有 \(days) 天")
@@ -481,7 +490,7 @@ struct StudyHome: View {
             .accessibilityIdentifier("examTailProgress")
             if days > 0 {
                 Text(log.examPace(goalHours: prefs.goalHours, days: days))
-                    .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                    .scaledFont(13, relativeTo: .footnote).foregroundStyle(Ink.muted)
             }
         }
         .padding(.horizontal, tablet ? 30 : 20)
@@ -491,13 +500,13 @@ struct StudyHome: View {
     }
 
     private var startBlock: some View {
-        let diameter: CGFloat = currentExam == nil ? 176 : 148
+        let diameter: CGFloat = min(currentExam == nil ? startDiameter : denseStartDiameter, 280)
         return VStack(spacing: 8) {
             Button(action: beginFocus) {
                 VStack(spacing: 6) {
-                    Text("开始").font(.system(size: 24, weight: .medium)).tracking(4)
-                    Text(prefs.minutes == 0 ? "不限时" : "\(prefs.minutes) 分钟")
-                        .font(.system(size: 13)).opacity(0.7)
+                    Text("开始").scaledFont(24, weight: .medium, relativeTo: .title2).tracking(4)
+                    Text(durationChoiceLabel)
+                        .scaledFont(13, relativeTo: .footnote).opacity(0.7)
                 }
                 .foregroundStyle(Ink.paper)
                 .frame(width: diameter, height: diameter)
@@ -507,16 +516,23 @@ struct StudyHome: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("startFocus")
             .accessibilityLabel("开始专注")
+            .accessibilityValue(startChoiceValue)
             Button { showPicker = true } label: {
                 Label(prefs.subject, systemImage: "chevron.down")
                     .labelStyle(SubjectLabel())
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("选择科目和时长")
+            .accessibilityIdentifier("focusPicker")
+            .accessibilityLabel("科目和时长")
+            .accessibilityValue(startChoiceValue)
+            .accessibilityHint("双击打开科目和时长选择")
         }
         .frame(maxWidth: .infinity)
     }
+
+    private var durationChoiceLabel: String { prefs.minutes == 0 ? "不限时" : "\(prefs.minutes) 分钟" }
+    private var startChoiceValue: String { "\(prefs.subject)，\(durationChoiceLabel)" }
 
     private var foxCard: some View {
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
@@ -737,7 +753,7 @@ struct FocusPicker: View {
         Button(action: action) {
             if roundStart {
                 VStack(spacing: 4) {
-                    Text("开始").font(.system(size: 30, weight: .bold)).tracking(6)
+                    Text("开始").scaledFont(30, weight: .bold, relativeTo: .title).tracking(6)
                     Text(prefs.minutes == 0 ? "正计时" : "\(prefs.minutes) 分钟").font(.footnote).opacity(0.72)
                 }
                 .frame(width: 140, height: 140)
@@ -754,7 +770,12 @@ struct FocusPicker: View {
         .buttonStyle(.plain)
         .foregroundStyle(Ink.paper)
         .accessibilityLabel("开始专注")
+        .accessibilityValue(startChoiceValue)
         .accessibilityIdentifier("startFocus")
+    }
+
+    private var startChoiceValue: String {
+        "\(prefs.subject)，\(prefs.minutes == 0 ? "不限时" : "\(prefs.minutes) 分钟")"
     }
 
     private func addSubject() {
@@ -774,15 +795,16 @@ struct FocusPicker: View {
                     .frame(minHeight: 44)
                     .foregroundStyle(selected ? Ink.paper : Ink.text)
                     .background(selected ? Ink.text : Ink.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(selected ? Color.clear : Ink.line))
+                    .overlay(Capsule().strokeBorder(selected ? Color.clear : Ink.controlLine))
             } else {
                 VStack(spacing: 4) {
-                    Text(title).font(.system(size: 20))
+                    Text(title).scaledFont(20, relativeTo: .title3)
                     Text(detail).font(.caption)
                 }
                 .frame(maxWidth: .infinity, minHeight: 64)
                 .foregroundStyle(selected ? Ink.paper : Ink.text)
                 .background(selected ? Ink.text : Ink.card, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(selected ? Color.clear : Ink.controlLine))
             }
         }
         .buttonStyle(.plain)
@@ -793,14 +815,14 @@ struct FocusPicker: View {
     private func choice(_ title: String, selected: Bool, adding: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14))
+                .scaledFont(14, relativeTo: .subheadline)
                 .padding(.horizontal, adding ? 16 : 20)
                 .frame(minHeight: 44)
                 .foregroundStyle(selected ? Ink.paper : adding ? Ink.muted : Ink.text)
                 .background(selected ? Ink.text : Ink.card, in: Capsule())
                 .overlay {
                     if start != nil && !selected {
-                        Capsule().strokeBorder(Ink.line, style: StrokeStyle(dash: adding ? [5, 4] : []))
+                        Capsule().strokeBorder(Ink.controlLine, style: StrokeStyle(dash: adding ? [5, 4] : []))
                     }
                 }
         }
@@ -858,8 +880,9 @@ struct StudyButton: ButtonStyle {
 }
 
 extension View {
-    func studyCard() -> some View {
-        self.padding(16)
+    func studyCard(horizontal: CGFloat = 16) -> some View {
+        self.padding(.horizontal, horizontal)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
     }

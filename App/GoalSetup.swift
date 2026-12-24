@@ -17,6 +17,7 @@ struct GoalSetup: View {
     @State private var reminder = ReminderDraft(defaultEnabled: true)
     @State private var consent = false
     @State private var saving = false
+    @State private var reminderNotice: String?
     private static let exams = ["考公", "考研", "考证", "其他"]
 
     init(log: StudyLog, firstRun: Bool, newCycle: Bool = false) {
@@ -115,9 +116,14 @@ struct GoalSetup: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line))
             HStack(spacing: 20) {
                 NavigationLink("隐私政策") { PolicyScreen(title: "隐私政策", document: "privacy") }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("onboardingPrivacyLink")
                 NavigationLink("用户协议") { PolicyScreen(title: "用户协议", document: "terms") }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("onboardingTermsLink")
             }
-            .frame(minHeight: 44)
             Toggle("我已阅读并同意隐私政策和用户协议", isOn: $consent)
             Button { isNaming = false } label: {
                 Text("下一步：定一个修行目标").frame(minHeight: 56)
@@ -159,6 +165,10 @@ struct GoalSetup: View {
                 if firstRun {
                     Divider()
                     Toggle("每天提醒我", isOn: $reminder.enabled).frame(minHeight: 54)
+                    Text("开启后每天按时提醒你，系统会询问是否允许通知。")
+                        .font(.caption).foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
                     DatePicker("提醒时间", selection: $reminder.time, displayedComponents: .hourAndMinute)
                         .environment(\.locale, Locale(identifier: "zh_CN"))
                         .frame(minHeight: 48)
@@ -171,7 +181,7 @@ struct GoalSetup: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(goalHours.formatted(.number.grouping(.never)))
-                        .font(.system(size: 34, weight: .light)).monospacedDigit()
+                        .scaledFont(34, weight: .light, relativeTo: .largeTitle).monospacedDigit()
                     Text("小时修满九尾").font(.subheadline)
                 }
                 .accessibilityElement(children: .combine)
@@ -196,6 +206,7 @@ struct GoalSetup: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? Ink.paper : Ink.text)
                 .background(selected ? Ink.text : Ink.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.clear : Ink.controlLine))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -222,6 +233,7 @@ struct GoalSetup: View {
         Button(action: action) {
             Text(symbol).font(.title3).frame(width: 44, height: 44)
                 .background(Ink.soft, in: Circle())
+                .overlay(Circle().strokeBorder(Ink.controlLine))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -258,11 +270,27 @@ struct GoalSetup: View {
     }
 
     private var finishButton: some View {
-        Button { finish() } label: {
-            Text("开始修行").frame(minHeight: 56)
+        VStack(alignment: .leading, spacing: 8) {
+            if let reminderNotice {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(reminderNotice)
+                        .font(.footnote)
+                        .foregroundStyle(Ink.accent)
+                        .accessibilityIdentifier("onboardingReminderNotice")
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        Link("去设置开启通知", destination: url)
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("openReminderSettings")
+                    }
+                }
+            }
+            Button { finish() } label: {
+                Text("开始修行").frame(minHeight: 56)
+            }
+            .buttonStyle(StudyButton())
+            .disabled(saving)
         }
-        .buttonStyle(StudyButton())
-        .disabled(saving)
     }
 
     private func finish() {
@@ -281,12 +309,21 @@ struct GoalSetup: View {
         prefs.goalHours = goalHours
         prefs.onboarded = true
         if firstRun && reminder.enabled {
+            reminderNotice = nil
             let draft = reminder
             Task {
-                do { try await draft.save(foxName: foxName) }
-                catch { SupportDiagnostics.record("设置每日提醒失败") }
+                do {
+                    try await draft.save(foxName: foxName)
+                    dismiss()
+                } catch {
+                    SupportDiagnostics.record("设置每日提醒失败")
+                    reminder.enabled = false
+                    reminderNotice = "未开启每日提醒，可在设置中重新开启。"
+                    saving = false
+                }
             }
+        } else {
+            dismiss()
         }
-        dismiss()
     }
 }

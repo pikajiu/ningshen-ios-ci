@@ -307,7 +307,7 @@ final class NingShenFlowTests: XCTestCase {
         app.launchArguments = ["-onboarded", "YES", "-cameraEnabled", "NO", "-minutes", "0"]
         app.launchEnvironment["NINGSHEN_UI_TEST_WIDGET_LINK"] = "1"
         app.launch()
-        let picker = app.buttons["选择科目和时长"]
+        let picker = app.buttons["focusPicker"]
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         if tablet {
             XCTAssertFalse(picker.exists)
@@ -493,9 +493,15 @@ final class NingShenFlowTests: XCTestCase {
         if !tone.isHittable { app.swipeUp() }
         let originalTone = tone.value as? String
         tone.tap()
-        XCTAssertNotEqual(tone.value as? String, originalTone)
+        for option in ["温柔", "严格", "幽默"] {
+            XCTAssertTrue(app.buttons[option].waitForExistence(timeout: 5), "missing tone option: \(option)")
+        }
+        let nextTone = ["温柔", "严格", "幽默"].first { $0 != originalTone } ?? "严格"
+        app.buttons[nextTone].tap()
+        XCTAssertEqual(tone.value as? String, nextTone)
         tone.tap()
-        tone.tap()
+        XCTAssertTrue(app.buttons[originalTone ?? "温柔"].waitForExistence(timeout: 5))
+        app.buttons[originalTone ?? "温柔"].tap()
         XCTAssertEqual(tone.value as? String, originalTone)
         capture("06-settings", app)
         let cameraCheck = app.buttons["openCameraCheck"]
@@ -627,7 +633,7 @@ final class NingShenFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-onboarded", "YES"]
         app.launch()
-        let picker = app.buttons["选择科目和时长"]
+        let picker = app.buttons["focusPicker"]
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCTAssertFalse(picker.exists)
             XCTAssertTrue(app.buttons["startFocus"].exists)

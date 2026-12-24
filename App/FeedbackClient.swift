@@ -42,6 +42,11 @@ enum FeedbackClient {
     private struct Receipt: Decodable { let id: String }
 
     static var origin: URL? {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NINGSHEN_UI_FEEDBACK_CONFIGURED"] == "1" {
+            return URL(string: "https://feedback.ningshen.test")
+        }
+        #endif
         let configured = Bundle.main.object(forInfoDictionaryKey: "NingShenFeedbackOrigin") as? String ?? ""
         guard configured.range(of: #"^https://[a-z0-9-]+(\.[a-z0-9-]+)+$"#, options: .regularExpression) != nil else {
             return nil

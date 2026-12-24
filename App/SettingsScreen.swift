@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 struct ReminderDraft {
@@ -203,7 +204,7 @@ struct SettingsScreen: View {
 
     private func settingsTitle(tablet: Bool) -> some View {
         Text("我的")
-            .font(.system(size: tablet ? 40 : 26, weight: .bold))
+            .scaledFont(tablet ? 40 : 26, weight: .bold, relativeTo: tablet ? .largeTitle : .title)
             .tracking(tablet ? 6 : 0)
             .accessibilityAddTraits(.isHeader)
     }
@@ -286,14 +287,16 @@ struct SettingsScreen: View {
                 }
                 .accessibilityIdentifier("editDailyReminder")
                 Divider()
-                Button {
-                    prefs.reminderTone = prefs.reminderTone == "温柔" ? "严格" :
-                        prefs.reminderTone == "严格" ? "幽默" : "温柔"
+                Menu {
+                    Picker("走神提醒语气", selection: binding(\.reminderTone)) {
+                        ForEach(Self.reminderTones, id: \.self) { Text($0).tag($0) }
+                    }
                 } label: {
-                    row("走神提醒语气", detail: prefs.reminderTone)
+                    row("走神提醒语气", detail: prefs.reminderTone, accessory: .menu)
                 }
                 .accessibilityIdentifier("reminderTone")
                 .accessibilityValue(prefs.reminderTone)
+                .accessibilityHint("双击打开语气选项")
             }
             Divider()
             Toggle("在座提醒", isOn: binding(\.cameraEnabled)).frame(minHeight: 48)
@@ -313,22 +316,39 @@ struct SettingsScreen: View {
             NavigationLink { CameraCheckScreen() } label: { row("摄像头自检") }
                 .accessibilityIdentifier("openCameraCheck")
             Divider()
-            Button {
-                prefs.breakMinutes = prefs.breakMinutes == 5 ? 10 : prefs.breakMinutes == 10 ? 0 : 5
+            Menu {
+                Picker("专注后休息", selection: binding(\.breakMinutes)) {
+                    ForEach(Self.breakOptions, id: \.self) { minutes in
+                        Text(minutes == 0 ? "不休息" : "\(minutes) 分钟").tag(minutes)
+                    }
+                }
             } label: {
-                row("专注后休息", detail: prefs.breakMinutes == 0 ? "不休息" : "\(prefs.breakMinutes) 分钟")
+                row("专注后休息", detail: prefs.breakMinutes == 0 ? "不休息" : "\(prefs.breakMinutes) 分钟",
+                    accessory: .menu)
             }
+            .accessibilityIdentifier("breakMinutes")
+            .accessibilityValue(prefs.breakMinutes == 0 ? "不休息" : "\(prefs.breakMinutes) 分钟")
+            .accessibilityHint("双击打开休息时长选项")
             Toggle("开始和结束的磬声", isOn: binding(\.chime)).frame(minHeight: 48)
             Divider()
-            Button { prefs.noise = prefs.noise.next } label: {
-                row("白噪音", detail: prefs.noise == .off ? "关" : prefs.noise.title)
+            Menu {
+                Picker("白噪音", selection: binding(\.noise)) {
+                    ForEach(AmbientSound.allCases) { sound in
+                        Text(sound == .off ? "关" : sound.title).tag(sound)
+                    }
+                }
+            } label: {
+                row("白噪音", detail: prefs.noise == .off ? "关" : prefs.noise.title, accessory: .menu)
             }
+            .accessibilityIdentifier("noisePicker")
+            .accessibilityValue(prefs.noise == .off ? "关" : prefs.noise.title)
+            .accessibilityHint("双击打开白噪音选项")
         }
     }
 
     private var otherSettings: some View {
         section("其他") {
-            row("深色模式", detail: "跟随系统")
+            row("深色模式", detail: "跟随系统", accessory: .none)
             Divider()
             Button { modal = .feedback } label: { row("反馈与客服") }
                 .accessibilityIdentifier("openFeedback")
@@ -376,12 +396,23 @@ struct SettingsScreen: View {
         })
     }
 
-    private func row(_ title: String, detail: String = "") -> some View {
+    private enum RowAccessory { case none, navigation, menu }
+    private static let reminderTones = ["温柔", "严格", "幽默"]
+    private static let breakOptions = [0, 5, 10]
+
+    private func row(_ title: String, detail: String = "", accessory: RowAccessory = .navigation) -> some View {
         HStack {
             Text(title)
             Spacer()
             Text(detail).foregroundStyle(Ink.muted)
-            if title != "深色模式" { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted) }
+            switch accessory {
+            case .navigation:
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
+            case .menu:
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(Ink.muted)
+            case .none:
+                EmptyView()
+            }
         }
         .frame(minHeight: horizontalSize == .regular ? 56 : 48)
         .contentShape(Rectangle())
@@ -452,6 +483,7 @@ private struct SettingsEditor: View {
     @State private var reminder = ReminderDraft()
     @State private var saving = false
     @State private var status: String?
+    @State private var needsSettings = false
 
     init(field: Field, showsBackdrop: Bool) {
         self.field = field
@@ -475,6 +507,13 @@ private struct SettingsEditor: View {
             controls
             if let status {
                 Text(status).font(.footnote).foregroundStyle(Ink.accent)
+            }
+            if needsSettings, let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("去设置开启通知", destination: url)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Ink.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("openReminderSettings")
             }
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -535,6 +574,7 @@ private struct SettingsEditor: View {
             Text(text).font(.title3)
                 .frame(width: 44, height: 44)
                 .background(Ink.soft, in: Circle())
+                .overlay(Circle().strokeBorder(Ink.controlLine))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -554,6 +594,7 @@ private struct SettingsEditor: View {
             dismiss()
         case .reminder:
             status = nil
+            needsSettings = false
             saving = true
             Task {
                 defer { saving = false }
@@ -563,6 +604,13 @@ private struct SettingsEditor: View {
                 } catch {
                     SupportDiagnostics.record("设置每日提醒失败")
                     status = error.localizedDescription
+                    if let reminderError = error as? ReminderDraft.ReminderError {
+                        switch reminderError {
+                        case .permissionDenied:
+                            needsSettings = true
+                            reminder.enabled = false
+                        }
+                    }
                 }
             }
         }
@@ -605,9 +653,18 @@ private struct FeedbackForm: View {
                 Button(sending ? "正在提交…" : "提交反馈") { submit(to: origin) }
                     .buttonStyle(StudyButton())
                     .disabled(sending || !draft.canSubmit)
+                Button("取消") { dismiss() }
+                    .font(.subheadline)
+                    .foregroundStyle(Ink.muted)
+                    .frame(minWidth: 88, minHeight: 44)
+                    .contentShape(Rectangle())
+                    .disabled(sending)
+                    .accessibilityLabel("关闭反馈")
+                    .accessibilityIdentifier("closeFeedback")
             } else {
                 Text("在线反馈暂未开放。")
                 Button("关闭") { dismiss() }.frame(minHeight: 44)
+                    .accessibilityIdentifier("closeFeedback")
             }
         }
         .foregroundStyle(Ink.text)
