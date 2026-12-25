@@ -6,7 +6,7 @@ struct PracticeScreen: View {
     let now: Date
     private var prefs = AppPreferences()
 
-    init(log: StudyLog, companion: CompanionCoordinator = CompanionCoordinator(), now: Date = .now) {
+    init(log: StudyLog, companion: CompanionCoordinator, now: Date = .now) {
         self.log = log
         self.companion = companion
         self.now = now

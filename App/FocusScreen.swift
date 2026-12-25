@@ -70,7 +70,7 @@ struct FocusScreen: View {
     init(
         plan: FocusPlan,
         log: StudyLog,
-        companion: CompanionCoordinator = CompanionCoordinator(),
+        companion: CompanionCoordinator,
         normalAppearance: ColorScheme,
         openFoxBook: @escaping () -> Void
     ) {
