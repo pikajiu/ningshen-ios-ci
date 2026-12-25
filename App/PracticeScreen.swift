@@ -2,11 +2,13 @@ import SwiftUI
 
 struct PracticeScreen: View {
     @ObservedObject var log: StudyLog
+    @ObservedObject var companion: CompanionCoordinator
     let now: Date
     private var prefs = AppPreferences()
 
-    init(log: StudyLog, now: Date = .now) {
+    init(log: StudyLog, companion: CompanionCoordinator = CompanionCoordinator(), now: Date = .now) {
         self.log = log
+        self.companion = companion
         self.now = now
     }
 
@@ -201,6 +203,11 @@ struct PracticeScreen: View {
                      icon: "diamond", tablet: tablet, wide: wide) { DecorScreen(log: log, shop: true) }
                 link("狐谱", subtitle: tails == 9 ? "可以出关了" : "修满后收进这里",
                      icon: "book.closed", tablet: tablet, wide: wide) { FoxBookScreen(log: log) }
+            }
+            link("案前同桌",
+                 subtitle: companion.paired ? "与 \(companion.partnerNickname.isEmpty ? "同桌" : companion.partnerNickname) 并坐" : "邀熟人跨端共修",
+                 icon: "person.2", tablet: tablet, wide: wide) {
+                CompanionScreen(companion: companion, log: log)
             }
         }
     }

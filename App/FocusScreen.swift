@@ -7,6 +7,7 @@ struct FocusScreen: View {
     let normalAppearance: ColorScheme
     let openFoxBook: () -> Void
     @ObservedObject var log: StudyLog
+    @ObservedObject var companion: CompanionCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,13 +62,21 @@ struct FocusScreen: View {
     @State private var tailGlow = false
     @State private var showTailText = false
     @State private var stage = Stage.focus
+    @State private var lastInteractionPollAt: TimeInterval = 0
     private var prefs = AppPreferences()
 
     private enum Stage { case focus, done, rest, newTail, memoryCard }
 
-    init(plan: FocusPlan, log: StudyLog, normalAppearance: ColorScheme, openFoxBook: @escaping () -> Void) {
+    init(
+        plan: FocusPlan,
+        log: StudyLog,
+        companion: CompanionCoordinator = CompanionCoordinator(),
+        normalAppearance: ColorScheme,
+        openFoxBook: @escaping () -> Void
+    ) {
         self.plan = plan
         self.log = log
+        self.companion = companion
         self.normalAppearance = normalAppearance
         self.openFoxBook = openFoxBook
         _clock = State(initialValue: FocusClock(targetSeconds: Double(plan.minutes * 60)))
@@ -1174,6 +1183,8 @@ struct FocusScreen: View {
                 wake()
                 StudyAudio.shared.ring(if: prefs.chime)
                 StudyAudio.shared.play(prefs.noise, allowBackground: prefs.allowBackgroundFocus)
+                companion.focusStarted()
+                lastInteractionPollAt = now
                 startCamera()
             } else {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1204,6 +1215,19 @@ struct FocusScreen: View {
                 ? "转回来了，刚才看向别处 \(duration)，这段不计入"
                 : "欢迎回来，刚才离开 \(duration)，这段不计入")
             wake()
+        }
+        if clock.waiting {
+            companion.focusPaused(elapsedSeconds: Int(clock.focused))
+        } else {
+            companion.focusHeartbeat(elapsedSeconds: Int(clock.focused))
+            if now - lastInteractionPollAt >= 30 {
+                lastInteractionPollAt = now
+                Task {
+                    if let msg = await companion.pollLiveInteraction(), stage == .focus {
+                        displayNotice(msg)
+                    }
+                }
+            }
         }
         if clock.finished { finish() }
         else if !endConfirmation && !showBgFocusHint && !clock.waiting && hint == nil && now - lastTouch >= 10 { dimScreen() }
@@ -1265,6 +1289,7 @@ struct FocusScreen: View {
         StudyAudio.shared.ring(if: prefs.chime)
         UIApplication.shared.isIdleTimerDisabled = false
         let completedAt = Date()
+        companion.focusFinished(effectiveMinutes: Int(clock.focused) / 60)
         let day = log.calendar.dateComponents([.year, .month, .day], from: completedAt)
         let record = StudyRecord(subject: plan.subject, completedAt: completedAt, seconds: Int(clock.focused),
                                  reminders: clock.reminders, switches: clock.switches,

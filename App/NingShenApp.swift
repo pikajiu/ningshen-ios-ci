@@ -68,10 +68,12 @@ struct StudyHome: View {
     @ScaledMetric(relativeTo: .title) private var startDiameter: CGFloat = 176
     @ScaledMetric(relativeTo: .title) private var denseStartDiameter: CGFloat = 148
     @StateObject private var log = StudyLog()
+    @StateObject private var companion = CompanionCoordinator()
     @State private var tab = Tab.study
     @State private var plan: FocusPlan?
     @State private var showPicker = false
     @State private var showFoxBook = false
+    @State private var showCompanion = false
     @State private var pendingWidgetFocus = false
     @State private var homeDate = Date()
     @State private var detailPages: [Tab: Set<UUID>] = [:]
@@ -88,8 +90,9 @@ struct StudyHome: View {
                     ZStack {
                         layer(.study) { study }
                         layer(.practice) {
-                            PracticeScreen(log: log, now: homeDate)
+                            PracticeScreen(log: log, companion: companion, now: homeDate)
                                 .navigationDestination(isPresented: $showFoxBook) { FoxBookScreen(log: log) }
+                                .navigationDestination(isPresented: $showCompanion) { CompanionScreen(companion: companion, log: log) }
                         }
                         layer(.me) { SettingsScreen(log: log) }
                     }
@@ -111,7 +114,7 @@ struct StudyHome: View {
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $plan) {
-            FocusScreen(plan: $0, log: log, normalAppearance: colorScheme, openFoxBook: {
+            FocusScreen(plan: $0, log: log, companion: companion, normalAppearance: colorScheme, openFoxBook: {
                 tab = .practice
                 showFoxBook = true
             })
@@ -136,12 +139,23 @@ struct StudyHome: View {
         .onChange(of: log.practice.minutes) { _ in syncWidget() }
         .onChange(of: prefs.foxName) { _ in syncWidget() }
         .onChange(of: prefs.goalHours) { _ in syncWidget() }
+        .onChange(of: companion.paired) { _ in syncWidget() }
+        .onChange(of: companion.partnerUpdatedAtMs) { _ in syncWidget() }
         .alert("学习记录", isPresented: Binding(get: { status != nil }, set: { if !$0 { status = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(status ?? "") }
     }
 
     private func handleWidgetURL(_ url: URL) {
+        let companionLink = CompanionProtocol.parseDeepLink(url)
+        if companionLink.isCompanion {
+            if let code = companionLink.inviteCode {
+                companion.pendingInviteCode = code
+            }
+            tab = .practice
+            showCompanion = true
+            return
+        }
         guard url == FocusWidgetSnapshot.launchURL, plan == nil, !pendingWidgetFocus else { return }
         pendingWidgetFocus = true
         if showPicker { showPicker = false }
@@ -239,6 +253,7 @@ struct StudyHome: View {
                         tabletStudy(horizontal: geometry.size.width > geometry.size.height)
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
+                            companionCapsule
                             stats(tablet: false)
                             if let exam = currentExam { examCard(exam) }
                             Spacer(minLength: 24)
@@ -310,6 +325,15 @@ struct StudyHome: View {
                         .scaledFont(34, weight: .bold, relativeTo: .largeTitle).minimumScaleFactor(0.65)
                 }
                 Spacer()
+                Button { tab = .practice; showCompanion = true } label: {
+                    Text(companion.capsuleText)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(Ink.soft, in: Capsule())
+                }
+                .buttonStyle(.plain)
                 Button { prefs.noise = prefs.noise.next } label: {
                     Label(prefs.noise == .off ? "白噪音：关" : prefs.noise.title, systemImage: "waveform")
                         .font(.footnote).padding(.horizontal, 14).frame(minHeight: 44)
@@ -565,6 +589,27 @@ struct StudyHome: View {
         return "离第\(PracticeRules.names[tails])还差 \(PracticeRules.duration(next))"
     }
 
+    private var companionCapsule: some View {
+        Button {
+            tab = .practice
+            showCompanion = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(companion.capsuleText)
+                    .font(.caption)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(Ink.muted)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(Ink.soft, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("homeCompanionCapsule")
+    }
+
     private func refresh() {
         homeDate = .now
         prefs.migrateExamDate()
@@ -572,6 +617,9 @@ struct StudyHome: View {
             try log.refundStudiedLeave(through: homeDate)
             try log.checkDecay(goalHours: prefs.goalHours, now: homeDate)
         } catch { status = "暂时读不到学习记录。" }
+        if companion.isLoggedIn {
+            Task { await companion.refresh() }
+        }
         syncWidget()
     }
 
@@ -583,8 +631,14 @@ struct StudyHome: View {
         let tails = PracticeRules.tails(hours: Double(log.practice.minutes) / 60, goal: prefs.goalHours)
         let calendar = log.calendar
         let today = calendar.startOfDay(for: .now)
-        let snapshot = FocusWidgetSnapshot(minutes: log.todayMinutes, tails: tails, name: prefs.foxName,
-                                           date: today, studyDay: calendar.dateComponents([.year, .month, .day], from: today))
+        let snapshot = FocusWidgetSnapshot(
+            minutes: log.todayMinutes,
+            tails: tails,
+            name: prefs.foxName,
+            date: today,
+            studyDay: calendar.dateComponents([.year, .month, .day], from: today),
+            companion: companion.widgetSnapshot
+        )
         if snapshot.publish() { WidgetCenter.shared.reloadTimelines(ofKind: FocusWidgetSnapshot.kind) }
     }
 }

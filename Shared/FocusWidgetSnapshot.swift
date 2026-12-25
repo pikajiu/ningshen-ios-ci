@@ -1,8 +1,48 @@
 import Foundation
 
+struct CompanionWidgetSnapshot: Codable, Equatable {
+    var paired = false
+    var partnerNickname = ""
+    var partnerState = "offline"
+    var partnerCoat = "snow"
+    var partnerTails = 1
+    var partnerElapsed = 0
+    var partnerUpdatedAtMs: Int64 = 0
+    var entitlementStatus = "none"
+    var sharingEnabled = true
+
+    func isStale(on now: Date) -> Bool {
+        guard partnerUpdatedAtMs > 0 else { return true }
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        return (nowMs - partnerUpdatedAtMs) > 120_000
+    }
+
+    func displayStatus(on now: Date) -> String {
+        guard paired else { return "邀熟人并坐" }
+        if entitlementStatus == "dormant" || partnerState == "dormant" {
+            return "权益已休眠"
+        }
+        if isStale(on: now) || partnerState == "offline" {
+            return "当前离线"
+        }
+        switch partnerState {
+        case "focusing":
+            let mins = max(0, partnerElapsed / 60)
+            return mins > 0 ? "专注中 · \(mins)分" : "正在专注"
+        case "paused":
+            return "暂离案前"
+        case "finished":
+            return "本轮已完成"
+        default:
+            return "案前准备中"
+        }
+    }
+}
+
 struct FocusWidgetSnapshot: Codable, Equatable {
     static let kind = "NingShenFocus"
     static let launchURL = URL(string: "ningshen://focus")
+    static let companionLaunchURL = URL(string: "ningshen://companion")
     private static let filename = "focus-widget.json"
 
     var minutes = 0
@@ -10,6 +50,7 @@ struct FocusWidgetSnapshot: Codable, Equatable {
     var name = "阿凝"
     var date = Date()
     var studyDay: DateComponents? = nil
+    var companion: CompanionWidgetSnapshot? = nil
 
     static func load(from fileURL: URL? = nil) -> Self {
         guard let url = fileURL ?? Self.url, let data = try? Data(contentsOf: url),
